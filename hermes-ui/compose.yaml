@@ -1,0 +1,31 @@
+services:
+  hermes-ui:
+    image: ghcr.io/ragnarok22/hermes-ui:${HERMES_UI_TAG:-stable}
+    network_mode: host
+    environment:
+      HOST: 127.0.0.1
+    env_file:
+      - path: ./.env
+        required: false
+    volumes:
+      - hermes-ui-config:/config
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/ui-api/health',
+          { signal: AbortSignal.timeout(2000) })
+          .then(async r => { if (r.status !== 200 || (await r.json()).status !== 'ok') process.exitCode = 1 })
+          .catch(() => { process.exitCode = 1 })
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+volumes:
+  hermes-ui-config:
+    name: hermes-ui-config

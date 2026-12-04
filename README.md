@@ -1,200 +1,119 @@
 # Homelab
 
 [![Validate Compose](https://github.com/ragnarok22/homelab/actions/workflows/validate.yaml/badge.svg)](https://github.com/ragnarok22/homelab/actions/workflows/validate.yaml)
-[![License](https://img.shields.io/github/license/ragnarok22/homelab)](https://github.com/ragnarok22/homelab/blob/main/LICENSE)
-[![GitHub last commit](https://img.shields.io/github/last-commit/ragnarok22/homelab)](https://github.com/ragnarok22/homelab/commits/main)
+[![License](https://img.shields.io/github/license/ragnarok22/homelab)](LICENSE)
 
-A collection of self-hosted services running on Proxmox VE. The stack is split across four units:
+Self-hosted infrastructure on Proxmox VE, with independent Docker Compose deployments on three guests across two physical hosts.
 
-- **Proxmox VE host** (`192.168.100.99`) — hypervisor, installed with the [community post-install script](https://community-scripts.org/scripts/post-pve-install)
-- **HAOS VM** (`192.168.100.101`) — Home Assistant OS, installed with the [community HAOS VM script](https://community-scripts.org/scripts/haos-vm)
-- **Pi-hole LXC** (`192.168.100.102`) — network-wide DNS with Unbound, installed with the [community Pi-hole script](https://community-scripts.org/scripts/pihole)
-- **Docker LXC** (`192.168.100.100`) — all services below, privileged LXC with iGPU and 2TB drive passthrough
+## Architecture
 
-## 🧱 Architecture
+| Deployment | Guest | Compose file |
+|---|---|---|
+| Home | Privileged Docker LXC with iGPU and data drive | `compose.home.yaml` |
+| Business | Unprivileged Docker LXC | `compose.business.yaml` |
+| Hermes | VM: native Hermes Agent plus Docker UI | `compose.hermes.yaml` |
 
-| Unit | Type | IP | Role |
-|---|---|---|---|
-| Proxmox VE | Host | `192.168.100.99` | Hypervisor and VM/LXC management |
-| Docker | Privileged LXC | `192.168.100.100` | Docker Compose stack, media storage, backups |
-| Home Assistant | VM | `192.168.100.101` | HAOS with native add-ons and backups |
-| Pi-hole | LXC | `192.168.100.102` | DNS filtering and Unbound recursive DNS |
+Home Assistant OS and Pi-hole with Unbound remain separate Proxmox guests, outside Docker. Keep machine-specific addresses and credentials in ignored local configuration, not in this public repository.
 
-The Docker LXC receives the Intel iGPU (`/dev/dri`) for Jellyfin hardware transcoding and the 2TB data drive mounted at `/home/Data`.
+### Services
 
-## 📋 Services
+| Home | Business | Hermes |
+|---|---|---|
+| Immich, Nextcloud | Invoice Ninja (MySQL) | Hermes Agent (native) |
+| Jellyfin, Jellyseerr | DocuSeal (PostgreSQL) | Hermes UI (Docker) |
+| Radarr, Sonarr, Prowlarr, qBittorrent, Suwayomi | n8n (dedicated PostgreSQL), Excalidraw | |
+| Cloudflared, Nginx Proxy Manager, Diun | Cloudflared, Nginx Proxy Manager, Diun | |
+| Homarr, Dash, Scrutiny, ntfy, Uptime Kuma | | |
+| Watchtower, Duplicati | | |
 
-### 🏠 Core Infrastructure
-- **[Cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)** - Cloudflare Tunnel client that creates encrypted tunnels to expose local services securely without opening inbound ports
-- **[Nginx Proxy Manager](https://nginxproxymanager.com/)** - Reverse proxy for Docker services with SSL certificate management
-- **[Watchtower](https://github.com/containrrr/watchtower)** - Automatically updates running Docker containers to the latest available image
-- **[Duplicati](https://duplicati.com/)** - Backup software to store encrypted backups online
+Postiz and pgAdmin are retired from the deployment roots; their definitions are retained for rollback/reference. Watchtower remains on Home only; Business updates are deliberate, not automatic.
 
-### 📊 Monitoring & Management
-- **[Homarr](https://homarr.dev/)** - Customizable browser's home page to organize your self-hosted services
-- **[Dash](https://github.com/MauriceNino/dashdot)** - A simple, modern server dashboard for monitoring system performance
-- **[Scrutiny](https://github.com/AnalogJ/scrutiny)** - S.M.A.R.T. drive health dashboard with historical metrics and failure-focused alerts
-- **[ntfy](https://ntfy.sh/)** - Self-hosted push notifications for homelab alerts
-- **[Uptime Kuma](https://uptime.kuma.pet/)** - Uptime, Docker container, and push-based service monitoring
-- **[Diun](https://crazymax.dev/diun/)** - Docker image update notifications
-- **[pgAdmin](https://www.pgadmin.org/)** - Management tool for PostgreSQL databases
+## Getting started
 
-### 🎬 Media Management
-- **[Jellyfin](https://jellyfin.org/)** - Free Software Media System that puts you in control of managing and streaming your media
-- **[Jellyseerr](https://github.com/Fallenbagel/jellyseerr)** - Request management and media discovery tool for Jellyfin
-- **[Radarr](https://radarr.video/)** - Movie collection manager that works with various download clients
-- **[Sonarr](https://sonarr.tv/)** - TV series management and automation tool
-- **[Prowlarr](https://github.com/Prowlarr/Prowlarr)** - Indexer manager/proxy for various download clients
-- **[qBittorrent](https://www.qbittorrent.org/)** - Free and open-source BitTorrent client
-- **[Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)** - Free and open source manga reader server that runs extensions
+Use Docker Engine and Docker Compose v2.24.4 or newer. Clone the repository on each intended Docker host. Copy only the required service example.env files to the corresponding .env and configure credentials locally. Never copy production secrets into Git.
 
-### 📸 Photo & File Management
-- **[Immich](https://immich.app/)** - High performance self-hosted photo and video management solution
-- **[Nextcloud](https://nextcloud.com/)** - Self-hosted productivity platform for file sync, sharing, and collaboration
-
-### 🏠 Home Automation
-- **[Home Assistant](https://www.home-assistant.io/)** - Runs as HAOS VM on Proxmox (`192.168.100.101`), installed via the [community HAOS VM script](https://community-scripts.org/scripts/haos-vm)
-
-### 💰 Finance & Personal Tools
-- **[Invoice Ninja](https://invoiceninja.com/)** - Self-hosted invoicing, billing, and payment platform for freelancers and businesses
-
-### 🔧 Productivity & Automation
-- **[n8n](https://n8n.io/)** - Workflow automation tool with a focus on providing a self-hosted alternative to Zapier
-- **[Excalidraw](https://excalidraw.com/)** - Virtual whiteboard for sketching hand-drawn like diagrams
-- **[Postiz](https://postiz.com/)** - Social media scheduling and publishing platform with provider integrations
-- **[DocuSeal](https://www.docuseal.com/)** - Self-hosted document signing platform with persistent PostgreSQL-backed storage
-
-## 🚀 Getting Started
-
-### Prerequisites
-- Proxmox VE host with the Docker LXC running
-- Docker Engine and Docker Compose installed inside the Docker LXC
-- External Docker network named `homelab`
-- A `.env` file for each service that needs one, based on that service's `example.env`
-
-Create the shared Docker network once inside the Docker LXC:
-```bash
-docker network create homelab
-```
-
-### Running Services
-
-Run these commands from the repo directory inside the Docker LXC.
-
-#### Start All Docker Services
-```bash
-docker compose up -d
-```
-
-#### Start One Docker Service
-```bash
-docker compose -f jellyfin/compose.yaml up -d
-```
-
-#### Stop All Docker Services
-```bash
-docker compose down
-```
-
-#### Validate Compose Configuration
-After all required local `.env` files exist:
+On Home and Business, create the external network once **on each host**:
 
 ```bash
-docker compose config
+docker network inspect homelab >/dev/null 2>&1 || docker network create homelab
 ```
 
-Home Assistant and Pi-hole are managed separately in Proxmox, not through this Compose stack.
-
-## 🌐 Network Configuration
-
-All Docker services are attached to the external Docker network `homelab`.
-
-External access flows through:
-
-```text
-Cloudflare Tunnel → Nginx Proxy Manager → Docker services
-```
-
-Pi-hole should be configured as the LAN DNS resolver by setting the router DHCP DNS server to `192.168.100.102`.
-
-## 💾 Backups
-
-The deployment uses three backup layers:
-
-1. **Proxmox vzdump** — weekly snapshots of the Docker LXC, HAOS VM, and Pi-hole LXC to `/mnt/data/vzdump/`, keeping the latest 3 copies.
-2. **App-level backup script** — `scripts/backup.sh` runs daily inside the Docker LXC and writes database dumps, service config archives, and selected Docker volume snapshots to `/home/Data/backup_homelab/`.
-3. **Duplicati offsite sync** — Duplicati uploads the local backup output and the Immich photo library to Google Drive.
-
-Home Assistant also uses its Google Drive Backup add-on for HA-native backups.
-
-## 🚨 Alerts
-
-The alerting stack uses **ntfy** as the notification target, **Uptime Kuma** for uptime/container/push monitors, **Diun** for pending Docker image updates, and **Scrutiny** for SMART health.
-
-Create local env files before starting the services:
+Run only the file corresponding to the current host (do not combine the roots):
 
 ```bash
-cp ntfy/example.env ntfy/.env
-cp uptime-kuma/example.env uptime-kuma/.env
-cp diun/example.env diun/.env
-cp scripts/alerts.env.example scripts/alerts.env
+# Home Docker LXC
+docker compose -f compose.home.yaml config --quiet
+docker compose -f compose.home.yaml up -d
+
+# Business Docker LXC
+docker compose -f compose.business.yaml config --quiet
+docker compose -f compose.business.yaml up -d
 ```
 
-Update `ntfy/.env` with the public ntfy URL you expose through Nginx Proxy Manager. The Compose service does not publish a host port by default, so proxy `ntfy` to port `80` on the `homelab` Docker network.
+The Home and Business roots use the same project name, homelab, on different Docker engines. This preserves the conventional volume prefix; inspect the actual existing project name before migration. Keep existing relative bind mounts and the Home data disk at /home/Data. Do not run both roots on one engine.
 
-Update `diun/.env` if you change the ntfy topic or enable ntfy authentication. By default, Diun checks all running Docker containers every 6 hours and notifies `homelab-alerts` through the internal `http://ntfy` endpoint.
+Manage individual services through the deployment root to preserve project identity:
 
-Configure Uptime Kuma through its web UI, then add these monitors:
+```bash
+docker compose -f compose.home.yaml ps
+docker compose -f compose.home.yaml logs -f jellyfin
+docker compose -f compose.home.yaml up -d jellyfin
+docker compose -f compose.home.yaml stop jellyfin
+```
 
-- HTTP monitors for public Cloudflare Tunnel URLs.
-- Docker monitors for critical containers, using the mounted Docker socket.
-- Push monitor for `scripts/backup.sh`.
-- Push monitor for `scripts/check-disk.sh`.
+### Hermes VM
 
-After creating the Push monitors, add their URLs to `scripts/alerts.env` as `KUMA_BACKUP_PUSH_URL` and `KUMA_DISK_PUSH_URL`. The backup script sends failure alerts automatically and reports success to Kuma. The disk script sends a ntfy alert when usage crosses `DISK_ALERT_THRESHOLD` and a recovery notification when it goes below the threshold.
+Install [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart) natively and enable its API on 127.0.0.1:8642 with a private API_SERVER_KEY. Keep its gateway running with its existing service manager. Follow [Hermes UI installation](https://github.com/ragnarok22/hermes-ui/blob/main/INSTALLATION.md).
 
-Example cron entries inside the Docker LXC:
+```bash
+cp hermes-ui/example.env hermes-ui/.env
+chmod 600 hermes-ui/.env
+docker compose -f compose.hermes.yaml config --quiet
+docker compose -f compose.hermes.yaml up -d
+docker compose -f compose.hermes.yaml logs hermes-ui
+```
+
+Hermes UI uses host networking and listens on 127.0.0.1:8080. Configure the API key privately in hermes-ui/.env or use the private first-run link printed in logs. From another computer, use SSH forwarding (replace user and host):
+
+```bash
+ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 user@hermes-host
+```
+
+Keep the gateway and UI on loopback. Use an authenticated reverse proxy only if explicitly configured according to upstream instructions. The UI settings persist in hermes-ui-config. No privileged containers or Docker socket are needed on this VM.
+
+## Networking and monitoring
+
+Each Home/Business host has its own Cloudflared tunnel and Nginx Proxy Manager. Configure **distinct tunnel credentials and ingress routes** for each host; a Docker network is not shared across physical hosts. Proxy local service names via the local homelab network. Do not reuse the same tunnel token as an unintended replica for different origins.
+
+Home hosts ntfy and Uptime Kuma. Set Business diun/.env's DIUN_NOTIF_NTFY_ENDPOINT to the reachable HTTPS ntfy URL on Home and configure a token if required. Use separate backup/disk push monitor URLs per host. Home Kuma can monitor Business endpoints over HTTPS, but its local Docker socket cannot inspect remote containers. Keep Docker sockets private.
+
+Scrutiny and Jellyfin require the existing Home device passthrough. Business does not require that hardware. Home Duplicati keeps its original mounts and configuration; Business is not automatically covered by that instance.
+
+## Backups
+
+| Deployment | App-level backup | Default destination |
+|---|---|---|
+| Home | scripts/backup-home.sh | /home/Data/backup_homelab |
+| Business | scripts/backup-business.sh | /var/backups/homelab |
+| Hermes | Proxmox VM backup | Configured Proxmox backup storage |
+
+Both scripts use the same implementation with explicit scopes, existing locking/timeouts, staging directories, retention and alerts. Home backs up Immich's database and Home configs. Business backs up n8n and DocuSeal PostgreSQL databases, Invoice Ninja MySQL, application volumes, and Business configs. Database volumes are restored from logical dumps, not live filesystem archives. Preserve local .env files separately in encrypted backups; the scripts do not explicitly archive them. Application archives can still contain sensitive data, so protect the backup directories and offsite storage.
+
+Set BACKUP_ROOT to a suitable mounted backup destination where needed and ensure adequate space; keep staging on the same filesystem. Configure offsite copies for Business explicitly (Home Duplicati does not read Business storage). Schedule Proxmox backups for all guests, including Hermes, on independent storage; verify restoration and whether passed-through mounts are included.
+
+Copy scripts/alerts.env.example to scripts/alerts.env on each host and configure its own push URLs. On Business set DISK_CHECK_PATHS="/" unless an additional backup mount needs monitoring. Example cron entries, run only the appropriate backup per host:
 
 ```cron
-0 1 * * * /root/homelab/scripts/backup.sh >> /var/log/homelab-backup.log 2>&1
+# Home
+0 1 * * * /root/homelab/scripts/backup-home.sh >> /var/log/homelab-backup.log 2>&1
+# Business
+0 1 * * * /root/homelab/scripts/backup-business.sh >> /var/log/homelab-backup.log 2>&1
+# Both hosts
 */30 * * * * /root/homelab/scripts/check-disk.sh >> /var/log/homelab-disk.log 2>&1
 ```
 
-For SMART alerts, use Scrutiny as the source of truth and configure its notification destination to the same ntfy topic where supported by your Scrutiny config/version.
+Replace the old backup.sh cron entry during migration. Do not run both scopes on one host. See [Migration guide](MIGRATION.md) before changing an existing deployment.
 
-Uptime Kuma uses the `louislam/uptime-kuma:2` Docker tag. When upgrading an existing v1 deployment, stop the service and back up `uptime-kuma/data` before starting v2 because the first boot migrates the SQLite database and must not be interrupted:
+## Contributing
 
-```bash
-docker compose -f uptime-kuma/compose.yaml down
-tar czf /root/uptime-kuma-data-before-v2.tar.gz uptime-kuma/data
-docker compose -f uptime-kuma/compose.yaml up -d
-docker compose -f uptime-kuma/compose.yaml logs -f
-```
-
-## ⚙️ Configuration
-
-1. Copy `example.env` to `.env` and configure the required variables
-2. Each service has its own directory with service-specific configuration
-3. Most services use volume mounts for persistent data storage
-4. Web interfaces are typically exposed through Nginx Proxy Manager
-5. Runtime config and state directories stay untracked (`.env`, `config/`, `cache/`, `data/`, downloads, and service runtime state)
-
-### Personal Setup Reference
-
-If you use an AI assistant (Claude, Cursor, etc.) to help manage your fork of this repo, consider creating a `custom/HOMELAB.md` file with your specific configuration: IP addresses, domain names, hardware specs, backup details, etc. This file is gitignored so it stays local and never gets committed.
-
-Ask your AI assistant: *"Document my current homelab setup in custom/HOMELAB.md"*.
-
-## 🤝 Contributing
-
-- Read the contribution guide: see `CONTRIBUTING.md`.
-- Repository guidelines for structure and workflow: see `AGENTS.md`.
-- Use Conventional Commits in titles and messages (e.g., `feat(compose): add suwayomi service`).
-- Follow the PR template; include validation steps and screenshots when relevant.
-- For service additions, include `service-name/compose.yaml`, `service-name/example.env`, and update the root `compose.yaml` include list.
-
-## 🫱🏻‍🫲🏽 Community & Conduct
-
-- This project follows a Code of Conduct: see `CODE_OF_CONDUCT.md`.
-- Report concerns privately via the contact in the Code of Conduct.
-- Open issues using the provided templates (bug report or feature request) to help maintainers triage quickly.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Each service keeps its own Compose definition and example.env. CI validates individual services, the deployment roots, service assignments and backup scripts.

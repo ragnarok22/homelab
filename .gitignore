@@ -27,3 +27,8 @@ scripts/alerts.env
 
 # Personal files and config
 custom/*.md
+
+# Service runtime state (never commit migrated application data)
+**/appdata/
+**/letsencrypt/
+**/.env.docker

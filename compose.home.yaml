@@ -1,0 +1,23 @@
+# Personal services on the Home Docker LXC. Run only on the Home Docker host.
+name: homelab
+
+include:
+  - cloudflared/compose.yaml
+  - nginx-manager/compose.yaml
+  - dash/compose.yaml
+  - scrutiny/compose.yaml
+  - ntfy/compose.yaml
+  - uptime-kuma/compose.yaml
+  - diun/compose.yaml
+  - homarr/compose.yaml
+  - immich/compose.yaml
+  - jellyfin/compose.yaml
+  - jellyseerr/compose.yaml
+  - nextcloud/compose.yaml
+  - qbittorrents/compose.yaml
+  - prowlarr/compose.yaml
+  - radarr/compose.yaml
+  - sonarr/compose.yaml
+  - suwayomi/compose.yaml
+  - watchtower/compose.yaml
+  - duplicati/compose.yaml

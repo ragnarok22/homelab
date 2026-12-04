@@ -3,24 +3,47 @@ services:
     image: docker.n8n.io/n8nio/n8n
     container_name: n8n
     restart: always
-    # ports:
-    #   - 5678:5678
     env_file:
       - path: .env
         required: true
     environment:
       - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_HOST=n8n-postgres
       - DB_POSTGRESDB_PORT=5432
       - DB_POSTGRESDB_DATABASE=n8n
     volumes:
       - n8n_data:/home/node/.n8n
+    depends_on:
+      n8n-postgres:
+        condition: service_healthy
     networks:
       - homelab
+      - n8n-internal
+
+  n8n-postgres:
+    image: postgres:17
+    container_name: n8n-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_POSTGRESDB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_POSTGRESDB_PASSWORD:?Set DB_POSTGRESDB_PASSWORD in n8n/.env}
+      POSTGRES_DB: n8n
+    volumes:
+      - n8n_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - n8n-internal
 
 networks:
   homelab:
     external: true
+  n8n-internal:
+    internal: true
 
 volumes:
   n8n_data:
+  n8n_postgres:

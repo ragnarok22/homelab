@@ -1,18 +1,26 @@
 #!/bin/bash
-# Daily backup script — runs via cron at 01:00, Duplicati picks up at 02:00.
-#
-# What it backs up:
-#   - PostgreSQL: immich_postgres (immich db), postgres (n8n db)
-#   - MySQL: invoice-ninja-db (ninja db)
-#   - Service config/data dirs from HOMELAB_DIR
-#   - Named Docker volumes (n8n data, pgAdmin config)
-#
+# Shared backup implementation. Use backup-home.sh or backup-business.sh.
 # Output: BACKUP_ROOT/YYYY-MM-DD_HHMMSS/
-# Local retention: KEEP_DAYS (Duplicati handles long-term via versioning)
+# Keep database dumps and application state; database volumes are restored logically.
 
 set -euo pipefail
 
-BACKUP_ROOT="${BACKUP_ROOT:-/home/Data/backup_homelab}"
+case "${1:-}" in
+  home)
+    DEFAULT_BACKUP_ROOT=/home/Data/backup_homelab
+    SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    ;;
+  business)
+    DEFAULT_BACKUP_ROOT=/var/backups/homelab
+    SERVICES="cloudflared nginx-manager diun excalidraw docuseal invoice-ninja n8n"
+    ;;
+  *)
+    echo "Usage: $0 {home|business} (or use backup-home.sh / backup-business.sh)" >&2
+    exit 2
+    ;;
+esac
+
+BACKUP_ROOT="${BACKUP_ROOT:-$DEFAULT_BACKUP_ROOT}"
 BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$(dirname "$BACKUP_ROOT")/.backup_homelab_staging}"
 HOMELAB_DIR="${HOMELAB_DIR:-/root/homelab}"
 KEEP_DAYS="${KEEP_DAYS:-7}"
@@ -153,11 +161,11 @@ log "=== Starting backup: ${FINAL_DEST} ==="
 
 # --- PostgreSQL dumps ---
 dump_pg() {
-  local container="$1" user="$2" db="$3"
+  local container="$1" db="$2"
   local outfile="${DEST}/databases/${container}__${db}.sql.gz"
   log "Dumping postgres: ${container}/${db}"
   local tmp="${outfile}.tmp"
-  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c "pg_dump --lock-wait-timeout='${PG_DUMP_LOCK_TIMEOUT}' -U '$user' '$db'" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c 'pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' sh "$PG_DUMP_LOCK_TIMEOUT" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
     mv "$tmp" "$outfile"
   else
     rm -f "$tmp"
@@ -167,8 +175,11 @@ dump_pg() {
 }
 
 mkdir -p "${DEST}/databases"
-dump_pg "immich_postgres" "postgres" "immich"
-dump_pg "postgres"        "postgres" "n8n"
+if [ "$1" = home ]; then
+  dump_pg "immich_postgres" "immich"
+else
+  dump_pg "n8n-postgres" "n8n"
+  dump_pg "docuseal-postgres" "docuseal"
 
 # --- MySQL dump (Invoice Ninja) ---
 log "Dumping mysql: invoice-ninja-db/ninja"
@@ -181,9 +192,10 @@ else
   ERRORS=$((ERRORS + 1))
 fi
 
+fi
+
 # --- Service config/data dirs ---
 mkdir -p "${DEST}/configs"
-SERVICES="cloudflared dash diun duplicati excalidraw homarr immich invoice-ninja jellyfin jellyseerr n8n nextcloud nginx-manager ntfy pgadmin prowlarr qbittorrents radarr sonarr suwayomi uptime-kuma watchtower"
 for svc in $SERVICES; do
   svc_dir="${HOMELAB_DIR}/${svc}"
   [ -d "$svc_dir" ] || continue
@@ -195,26 +207,41 @@ for svc in $SERVICES; do
       mv "$tmp" "${DEST}/configs/${svc}_${subdir}.tar.gz"
     else
       rm -f "$tmp"
-      log "WARNING: Failed to archive ${svc}/${subdir}"
+      log "ERROR: Failed to archive ${svc}/${subdir}"
+      ERRORS=$((ERRORS + 1))
     fi
   done
 done
 
-# --- Named Docker volumes ---
+# --- Named application volumes (discover the actual name, not the Compose prefix) ---
 mkdir -p "${DEST}/volumes"
-for vol in n8n_n8n_data pgadmin_pgadmin-data; do
-  docker volume inspect "$vol" > /dev/null 2>&1 || continue
-  log "Archiving volume: ${vol}"
-  tmp="${DEST}/volumes/${vol}.tar.gz.tmp"
+archive_volume() {
+  local container="$1" target="$2" label="$3" vol tmp
+  if ! vol=$(run_limited "$COMMAND_TIMEOUT_SECONDS" docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "'"$target"'")}}{{.Name}}{{end}}{{end}}' "$container") || [ -z "$vol" ]; then
+    log "ERROR: Cannot locate volume for ${container}:${target}"
+    ERRORS=$((ERRORS + 1))
+    return
+  fi
+  log "Archiving volume: ${vol} (${label})"
+  tmp="${DEST}/volumes/${label}.tar.gz.tmp"
   if run_limited "$ARCHIVE_TIMEOUT_SECONDS" docker run --rm \
     -v "${vol}:/data:ro" \
     -v "${DEST}/volumes:/backup" \
-    alpine:3.20 tar czf "/backup/${vol}.tar.gz.tmp" -C /data . 2>/dev/null; then
-    mv "${DEST}/volumes/${vol}.tar.gz.tmp" "${DEST}/volumes/${vol}.tar.gz"
+    alpine:3.20 tar czf "/backup/${label}.tar.gz.tmp" -C /data . 2>/dev/null && [ -s "$tmp" ]; then
+    mv "$tmp" "${DEST}/volumes/${label}.tar.gz"
   else
-    log "WARNING: Failed to archive volume ${vol}"
+    rm -f "$tmp"
+    log "ERROR: Failed to archive volume ${vol}"
+    ERRORS=$((ERRORS + 1))
   fi
-done
+}
+
+if [ "$1" = business ]; then
+  archive_volume n8n /home/node/.n8n n8n_data
+  archive_volume invoice-ninja-app /var/www/html/public invoice_ninja_public
+  archive_volume invoice-ninja-app /var/www/html/storage invoice_ninja_storage
+  archive_volume docuseal /data/docuseal docuseal_data
+fi
 
 # --- Cleanup old backups ---
 log "Pruning backups older than ${KEEP_DAYS} days"

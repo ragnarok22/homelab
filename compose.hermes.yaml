@@ -1,0 +1,5 @@
+# Hermes UI on the Hermes VM; Hermes Agent runs natively on the same VM.
+name: hermes-ui
+
+include:
+  - hermes-ui/compose.yaml

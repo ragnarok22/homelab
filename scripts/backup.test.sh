@@ -3,7 +3,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BACKUP_SCRIPT="${SCRIPT_DIR}/backup.sh"
+BACKUP_SCRIPT="${SCRIPT_DIR}/backup-home.sh"
 
 tmp_dir="$(mktemp -d)"
 cleanup() {
@@ -66,10 +66,11 @@ printf '%s\n' "$*" >> "${DOCKER_CALLS_FILE}"
 
 case "$*" in
   "exec immich_postgres "*)
-    sleep 10
+    if [ "${IMMICH_HANG:-1}" = 1 ]; then sleep 10; fi
+    printf '%s\n' 'select 1;'
     exit 0
     ;;
-  "exec postgres "*)
+  "exec n8n-postgres "*|"exec docuseal-postgres "*)
     printf '%s\n' 'select 1;'
     exit 0
     ;;
@@ -77,8 +78,22 @@ case "$*" in
     printf '%s\n' 'create table ok(id int);'
     exit 0
     ;;
-  "volume inspect "*)
-    exit 1
+  "inspect --format "*)
+    printf '%s\n' mock-volume
+    exit 0
+    ;;
+  "run --rm "*)
+    backup_dir=""
+    archive=""
+    for arg in "$@"; do
+      case "$arg" in
+        *:/backup) backup_dir="${arg%:/backup}" ;;
+        /backup/*.tar.gz.tmp) archive="${arg#/backup/}" ;;
+      esac
+    done
+    [ -n "$backup_dir" ] && [ -n "$archive" ]
+    tar czf "$backup_dir/$archive" --files-from /dev/null
+    exit 0
     ;;
 esac
 
@@ -152,4 +167,33 @@ if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   exit 1
 fi
 
-echo "backup timeout and lock tests passed"
+if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_CALLS_FILE"; then
+  echo "home backup must not access business databases"
+  exit 1
+fi
+
+: > "$DOCKER_CALLS_FILE"
+BACKUP_ROOT="${tmp_dir}/business-backups" \
+BACKUP_STAGING_ROOT="${tmp_dir}/business-staging" \
+BACKUP_LOCK_FILE="${tmp_dir}/business.lock" \
+BACKUP_COMMAND_TIMEOUT_SECONDS=5 \
+BACKUP_ARCHIVE_TIMEOUT_SECONDS=5 \
+BACKUP_MAX_SECONDS=60 \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-output" 2>&1 || {
+  cat "${tmp_dir}/business-output"
+  exit 1
+}
+if grep -q '^exec immich_postgres ' "$DOCKER_CALLS_FILE"; then
+  echo "business backup must not access Immich"
+  exit 1
+fi
+for container in n8n-postgres docuseal-postgres invoice-ninja-db; do
+  grep -q "^exec $container " "$DOCKER_CALLS_FILE"
+done
+for volume in n8n_data invoice_ninja_public invoice_ninja_storage docuseal_data; do
+  find "${tmp_dir}/business-backups" -name "$volume.tar.gz" | grep -q .
+done
+find "${tmp_dir}/business-backups" -name .complete | grep -q .
+echo "backup timeout, lock and deployment scope tests passed"

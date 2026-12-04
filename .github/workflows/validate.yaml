@@ -37,22 +37,30 @@ jobs:
             exit 1
           fi
 
-      - name: Check all services are included in root compose.yaml
+      - name: Validate deployment compose files
         run: |
-          failed=0
-          for file in */compose.yaml; do
-            service=$(dirname "$file")
-            # Match both active and commented-out (deprecated) entries
-            if ! grep -q "${service}/compose\.yaml" compose.yaml; then
-              echo "✗ $service/compose.yaml is not referenced in root compose.yaml"
-              failed=1
-            else
-              echo "✓ $service"
-            fi
+          for file in compose.home.yaml compose.business.yaml compose.hermes.yaml; do
+            docker compose -f "$file" config --quiet
           done
-          if [ "$failed" -eq 1 ]; then
-            exit 1
-          fi
+
+      - name: Check service deployment coverage
+        run: |
+          for file in */compose.yaml; do
+            case "$file" in
+              pgadmin/compose.yaml|postiz/compose.yaml)
+                if grep -Fxq "  - $file" compose.home.yaml compose.business.yaml compose.hermes.yaml; then
+                  echo "Retired service is still deployed: $file"
+                  exit 1
+                fi
+                ;;
+              *)
+                if ! grep -Fxq "  - $file" compose.home.yaml compose.business.yaml compose.hermes.yaml; then
+                  echo "Unassigned service: $file"
+                  exit 1
+                fi
+                ;;
+            esac
+          done
 
       - name: Check all services have an example.env
         run: |
@@ -69,3 +77,9 @@ jobs:
           if [ "$failed" -eq 1 ]; then
             exit 1
           fi
+
+      - name: Validate backup and disk scripts
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          bash scripts/backup.test.sh
+          bash scripts/check-disk.test.sh

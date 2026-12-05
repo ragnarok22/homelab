@@ -2,13 +2,13 @@
 
 ## Architecture Overview
 - This repository manages a self-hosted homelab with Docker Compose.
-- Root `compose.yaml` includes per-service Compose files via `include`.
+- Root `compose.home.yaml`, `compose.business.yaml`, and `compose.hermes.yaml` include per-service files. Each root targets a separate Docker host.
 - Each service lives in its own directory with isolated config.
-- Services share an external Docker network named `homelab`.
+- Home and Business each have their own local external `homelab` network. Hermes UI uses host networking and loopback.
 - Persistence is handled with service-specific volumes and bind mounts.
 
 ## Project Structure & Module Organization
-- Root files: `compose.yaml`, `README.md`, `LICENSE`, `.gitignore`.
+- Root files: `compose.home.yaml`, `compose.business.yaml`, `compose.hermes.yaml`, `README.md`, `LICENSE`, `.gitignore`.
 - Service layout:
   - `service-name/compose.yaml`
   - `service-name/example.env`
@@ -19,14 +19,14 @@
 
 ## Build, Test, and Development Commands
 - Create network (first run): `docker network create homelab`
-- Start all services: `docker compose up -d`
-- Start one service: `docker compose -f service-name/compose.yaml up -d`
-- Stop all services: `docker compose down`
-- Stop one service: `docker compose -f service-name/compose.yaml down`
-- Validate full config: `docker compose config`
+- Start Home services: `docker compose -f compose.home.yaml up -d` (use the corresponding root on Business or Hermes).
+- Start one service: `docker compose -f compose.home.yaml up -d SERVICE` (use the intended root, avoiding a second project)
+- Stop all services: `docker compose -f compose.home.yaml down`
+- Stop one service: `docker compose -f compose.home.yaml stop SERVICE` (use the intended root)
+- Validate full config: `docker compose -f compose.home.yaml config`
 - Validate one service: `docker compose -f service-name/compose.yaml config`
-- Inspect status: `docker compose ps`
-- Tail logs (all stack): `docker compose logs -f`
+- Inspect status: `docker compose -f compose.home.yaml ps`
+- Tail logs (all stack): `docker compose -f compose.home.yaml logs -f`
 - Tail logs (single service compose): `docker compose -f service-name/compose.yaml logs -f`
 
 ## Coding Style & Naming Conventions
@@ -62,18 +62,18 @@
   1. Create `service-name/`
   2. Add `service-name/compose.yaml` with `homelab` external network and persistent volumes
   3. Add `service-name/example.env`
-  4. Add the service path under root `compose.yaml` `include:`
+  4. Add the service path under the intended deployment root `include:`
 
 ## Service Categories
 - Core infrastructure: Cloudflared, Pi-hole, Nginx Proxy Manager, Watchtower
 - Media management: Jellyfin, Radarr, Sonarr, Prowlarr, qBittorrent
-- Monitoring: Homarr, Dash, pgAdmin
+- Monitoring: Homarr, Dash, Uptime Kuma, Diun, Scrutiny
 - Home automation: Home Assistant
 - Productivity: n8n, Excalidraw
-- Deprecated: Maybe
+- Retired from deployment: Postiz, pgAdmin
 
 ## Important Files
-- `compose.yaml`: root include list for all services
+- `compose.home.yaml`, `compose.business.yaml`, `compose.hermes.yaml`: independent deployment roots
 - `README.md`: setup and service documentation
 - `.gitignore`: excludes runtime config and state (`**/.env`, `**/config/`, `**/cache/`)
 

@@ -1,0 +1,11 @@
+# Business services on the Business Docker LXC. Run only on the Business Docker host.
+name: homelab
+
+include:
+  - cloudflared/compose.yaml
+  - nginx-manager/compose.yaml
+  - diun/compose.yaml
+  - excalidraw/compose.yaml
+  - docuseal/compose.yaml
+  - invoice-ninja/compose.yaml
+  - n8n/compose.yaml

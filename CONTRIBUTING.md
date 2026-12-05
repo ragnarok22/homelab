@@ -12,7 +12,7 @@ docker network ls | grep homelab || docker network create homelab
 ```
 
 ## Project Layout
-- Root `compose.yaml` includes per-service files via `include`.
+- Three deployment roots (`compose.home.yaml`, `compose.business.yaml`, `compose.hermes.yaml`) include per-service files via `include`.
 - Each service lives in `service-name/` with `compose.yaml` and `example.env`.
 - Persistent data is mounted under each service’s `config/` directory (ignored by Git).
 
@@ -24,25 +24,27 @@ docker network ls | grep homelab || docker network create homelab
 ## Local Validation
 - Expand and verify config:
 ```bash
-docker compose config
+docker compose -f compose.home.yaml config
+docker compose -f compose.business.yaml config
+docker compose -f compose.hermes.yaml config
 ```
 - Start everything or a single service:
 ```bash
-docker compose up -d
-# or
-docker compose -f <service>/compose.yaml up -d
+docker compose -f compose.home.yaml up -d
+# or start a service within the intended project
+docker compose -f compose.home.yaml up -d jellyfin
 ```
 - Inspect:
 ```bash
-docker compose ps
-docker compose logs -f <service>
+docker compose -f compose.home.yaml ps
+docker compose -f compose.home.yaml logs -f jellyfin
 ```
 
 ## Adding or Updating a Service
 1. Create `service-name/` (kebab-case) with:
-   - `service-name/compose.yaml` (2-space indents, explicit `container_name`, `env_file: ../.env`, volumes, and network)
+   - `service-name/compose.yaml` (2-space indents, explicit `container_name`, `env_file: .env`, volumes, and network)
    - `service-name/example.env` (placeholders only; no secrets)
-2. Reference the service in root `compose.yaml` under `include`.
+2. Reference the service in the intended deployment root under `include`.
 3. Prefer external `homelab` network; only use `network_mode: "host"` when required.
 4. Document ports/URLs and any manual steps in `README.md`.
 
@@ -51,7 +53,7 @@ docker compose logs -f <service>
 - [ ] Service starts and logs show no failures
 - [ ] Persistent volumes work across restarts
 - [ ] No secrets committed; `.env` stays local; placeholders in `example.env`
-- [ ] Root `compose.yaml` include list updated (if adding/removing)
+- [ ] Deployment include list updated (if adding/removing)
 - [ ] README updated for user-facing changes
 
 ## Pull Requests

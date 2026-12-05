@@ -22,6 +22,7 @@ immich/library/
 immich/postgres/
 
 # misc
+.DS_Store
 info.txt
 scripts/alerts.env
 

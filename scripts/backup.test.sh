@@ -5,6 +5,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_SCRIPT="${SCRIPT_DIR}/backup-home.sh"
 
+if ! command -v timeout >/dev/null 2>&1 && ! command -v gtimeout >/dev/null 2>&1; then
+  echo "backup timeout tests require timeout or gtimeout" >&2
+  exit 1
+fi
+
 tmp_dir="$(mktemp -d)"
 cleanup() {
   rm -rf "$tmp_dir"
@@ -21,44 +26,6 @@ fi
 exec "$@"
 STUB
 chmod +x "${tmp_dir}/bin/flock"
-
-cat > "${tmp_dir}/bin/timeout" <<'STUB'
-#!/bin/bash
-while [[ "${1:-}" == --* ]]; do
-  case "$1" in
-    --kill-after=*) shift ;;
-    --preserve-status) shift ;;
-    *) shift ;;
-  esac
-done
-
-duration="${1:-0}"
-shift
-seconds="${duration%s}"
-
-"$@" &
-pid=$!
-(
-  sleep "$seconds"
-  kill -TERM "$pid" 2>/dev/null || true
-  sleep 1
-  kill -KILL "$pid" 2>/dev/null || true
-) &
-watcher=$!
-
-set +e
-wait "$pid"
-status=$?
-set -e
-kill "$watcher" 2>/dev/null || true
-wait "$watcher" 2>/dev/null || true
-
-if [ "$status" -gt 128 ]; then
-  exit 124
-fi
-exit "$status"
-STUB
-chmod +x "${tmp_dir}/bin/timeout"
 
 cat > "${tmp_dir}/bin/docker" <<'STUB'
 #!/bin/bash
@@ -195,5 +162,21 @@ done
 for volume in n8n_data invoice_ninja_public invoice_ninja_storage docuseal_data; do
   find "${tmp_dir}/business-backups" -name "$volume.tar.gz" | grep -q .
 done
-find "${tmp_dir}/business-backups" -name .complete | grep -q .
+complete_marker="$(find "${tmp_dir}/business-backups" -name .complete -type f)"
+if [ -z "$complete_marker" ]; then
+  echo "expected Business backup to publish a completion marker"
+  exit 1
+fi
+
+for dump in n8n-postgres__n8n docuseal-postgres__docuseal invoice-ninja-db__ninja; do
+  expected_sql='select 1;'
+  if [ "$dump" = invoice-ninja-db__ninja ]; then
+    expected_sql='create table ok(id int);'
+  fi
+  dump_path="${complete_marker%/*}/databases/$dump.sql.gz"
+  if ! actual_sql="$(gzip -dc "$dump_path")" || [ "$actual_sql" != "$expected_sql" ]; then
+    echo "expected SQL from $dump in the published backup"
+    exit 1
+  fi
+done
 echo "backup timeout, lock and deployment scope tests passed"

@@ -206,8 +206,13 @@ dump_pg() {
   local container="$1" db="$2"
   local archive_label="${3:-$db}"
   local outfile="${DEST}/databases/${container}__${archive_label}.sql.gz"
-  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   local tmp="${outfile}.tmp"
+  # Never let another database dump replace an archive from this backup.
+  if [[ -e "$outfile" || -L "$outfile" || -e "$tmp" || -L "$tmp" ]]; then
+    log "ERROR: duplicate PostgreSQL archive destination: ${outfile##*/}"
+    return 1
+  fi
+  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c '
       database=${2:-${POSTGRES_DB:?POSTGRES_DB must be set}}
       exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$database"

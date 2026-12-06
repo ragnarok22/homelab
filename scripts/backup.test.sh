@@ -149,6 +149,11 @@ if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   exit 1
 fi
 
+mkdir -p "${tmp_dir}/homelab/"{pgadmin,n8n,docuseal,invoice-ninja,excalidraw}/config
+: > "$DOCKER_CALLS_FILE"
+NEXTCLOUD_POSTGRES_CONTAINER=postgres \
+NEXTCLOUD_DATABASE=family_cloud \
+HOME_BACKUP_EXTRA_SERVICES=pgadmin \
 IMMICH_HANG=0 \
 IMMICH_FIXTURE_DB=family_photos \
 BACKUP_ROOT="${tmp_dir}/custom-home-backups" \
@@ -167,6 +172,16 @@ if ! actual_sql="$(gzip -dc "$custom_home_dump")" || [ "$actual_sql" != "SELECT 
   printf 'expected custom Immich database family_photos in published dump, got: %s\n' "${actual_sql:-<missing>}"
   exit 1
 fi
+custom_home_dir="${custom_home_marker%/*}"
+if ! nextcloud_sql="$(gzip -dc "$custom_home_dir/databases/postgres__nextcloud.sql.gz")" || [ "$nextcloud_sql" != "SELECT 'family_cloud';" ]; then
+  echo "expected only the explicitly configured Nextcloud database in the shared PostgreSQL dump"
+  exit 1
+fi
+test "$(grep -c '^exec postgres ' "$DOCKER_CALLS_FILE")" = 1
+test -f "$custom_home_dir/configs/pgadmin_config.tar.gz"
+for migrated in n8n docuseal invoice-ninja excalidraw; do
+  test ! -e "$custom_home_dir/configs/${migrated}_config.tar.gz"
+done
 
 if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_CALLS_FILE"; then
   echo "home backup must not access business databases"

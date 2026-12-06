@@ -9,6 +9,16 @@ umask 077
 case "${1:-}" in
   home)
     SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    if [ -n "${HOME_BACKUP_EXTRA_SERVICES:-}" ]; then
+      read -r -a extra_services <<< "$HOME_BACKUP_EXTRA_SERVICES"
+      for service in "${extra_services[@]}"; do
+        if [[ ! "$service" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
+          echo "Invalid HOME_BACKUP_EXTRA_SERVICES entry" >&2
+          exit 2
+        fi
+        SERVICES+=" $service"
+      done
+    fi
     ;;
   business)
     SERVICES="diun excalidraw docuseal invoice-ninja n8n"
@@ -207,6 +217,9 @@ mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   # Select the database in the container without changing the archive name.
   dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
+  if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
+    dump_pg "$NEXTCLOUD_POSTGRES_CONTAINER" "${NEXTCLOUD_DATABASE:-nextcloud}" "nextcloud"
+  fi
 else
   dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
   dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"

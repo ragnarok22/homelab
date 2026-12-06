@@ -183,21 +183,26 @@ log "=== Starting backup: ${FINAL_DEST} ==="
 # --- PostgreSQL dumps ---
 dump_pg() {
   local container="$1" db="$2"
-  local outfile="${DEST}/databases/${container}__${db}.sql.gz"
-  log "Dumping postgres: ${container}/${db}"
+  local archive_label="${3:-$db}"
+  local outfile="${DEST}/databases/${container}__${archive_label}.sql.gz"
+  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   local tmp="${outfile}.tmp"
-  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c 'exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$2"' sh "$PG_DUMP_LOCK_TIMEOUT" "$db" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c '
+      database=${2:-${POSTGRES_DB:?POSTGRES_DB must be set}}
+      exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$database"
+    ' sh "$PG_DUMP_LOCK_TIMEOUT" "$db" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
     mv "$tmp" "$outfile"
   else
     rm -f "$tmp"
-    log "ERROR: pg_dump failed for ${container}/${db}"
+    log "ERROR: pg_dump failed for ${container}/${db:-configured POSTGRES_DB}"
     ERRORS=$((ERRORS + 1))
   fi
 }
 
 mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
-  dump_pg "immich_postgres" "immich"
+  # Select the database in the container without changing the archive name.
+  dump_pg "immich_postgres" "" "immich"
 else
   dump_pg "$N8N_POSTGRES_CONTAINER" "n8n"
   dump_pg "docuseal-postgres" "docuseal"

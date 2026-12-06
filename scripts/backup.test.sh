@@ -42,7 +42,7 @@ printf '%s\n' "$*" >> "${DOCKER_CALLS_FILE}"
 case "$*" in
   "exec immich_postgres "*)
     if [ "${IMMICH_HANG:-1}" = 1 ]; then sleep 10; fi
-    export POSTGRES_USER=fixture POSTGRES_DB=postgres
+    export POSTGRES_USER=fixture POSTGRES_DB="${IMMICH_FIXTURE_DB:-immich}"
     shift 2
     exec "$@"
     ;;
@@ -101,7 +101,7 @@ if [ "$status" -eq 0 ]; then
   exit 1
 fi
 
-if ! grep -q "ERROR: pg_dump failed for immich_postgres/immich" "${tmp_dir}/output"; then
+if ! grep -Fq "ERROR: pg_dump failed for immich_postgres/configured POSTGRES_DB" "${tmp_dir}/output"; then
   echo "expected hung pg_dump to be reported as a failed dump"
   cat "${tmp_dir}/output"
   exit 1
@@ -141,6 +141,25 @@ fi
 if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   echo "expected lock failure to be reported"
   cat "${tmp_dir}/lock-output"
+  exit 1
+fi
+
+IMMICH_HANG=0 \
+IMMICH_FIXTURE_DB=family_photos \
+BACKUP_ROOT="${tmp_dir}/custom-home-backups" \
+BACKUP_STAGING_ROOT="${tmp_dir}/custom-home-staging" \
+BACKUP_LOCK_FILE="${tmp_dir}/custom-home.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"$BACKUP_SCRIPT" > "${tmp_dir}/custom-home-output" 2>&1 || {
+  cat "${tmp_dir}/custom-home-output"
+  exit 1
+}
+custom_home_marker="$(find "${tmp_dir}/custom-home-backups" -name .complete -type f)"
+test -n "$custom_home_marker"
+custom_home_dump="${custom_home_marker%/*}/databases/immich_postgres__immich.sql.gz"
+if ! actual_sql="$(gzip -dc "$custom_home_dump")" || [ "$actual_sql" != "SELECT 'family_photos';" ]; then
+  printf 'expected custom Immich database family_photos in published dump, got: %s\n' "${actual_sql:-<missing>}"
   exit 1
 fi
 

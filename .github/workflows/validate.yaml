@@ -53,9 +53,9 @@ jobs:
         run: |
           for file in */compose.yaml; do
             case "$file" in
-              pgadmin/compose.yaml|postiz/compose.yaml)
+              pgadmin/compose.yaml)
                 if grep -Fxq "  - $file" compose.home.yaml compose.business.yaml compose.hermes.yaml; then
-                  echo "Retired service is still deployed: $file"
+                  echo "Standalone service is included in a deployment group: $file"
                   exit 1
                 fi
                 ;;

@@ -149,7 +149,7 @@ if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   exit 1
 fi
 
-mkdir -p "${tmp_dir}/homelab/"{pgadmin,n8n,docuseal,invoice-ninja,excalidraw}/config
+mkdir -p "${tmp_dir}/homelab/"{pgadmin,n8n,docuseal,invoice-ninja,excalidraw,postiz,nextcloud}/config
 mkdir -p "${tmp_dir}/homelab/nginx-manager/data"
 export ARCHIVE_ATTEMPT_MARKER="${tmp_dir}/archive-attempt"
 export ACTUAL_TAR="$(command -v tar)"
@@ -163,8 +163,9 @@ exec "$ACTUAL_TAR" "$@"
 STUB
 chmod +x "${tmp_dir}/bin/tar"
 : > "$DOCKER_CALLS_FILE"
-NEXTCLOUD_POSTGRES_CONTAINER=postgres \
-NEXTCLOUD_DATABASE=family_cloud \
+HOME_EXTRA_POSTGRES_CONTAINER=postgres \
+HOME_EXTRA_POSTGRES_DATABASE=family_cloud \
+HOME_EXTRA_POSTGRES_LABEL=documents \
 HOME_BACKUP_EXTRA_SERVICES=pgadmin \
 IMMICH_HANG=0 \
 IMMICH_FIXTURE_DB=family_photos \
@@ -185,14 +186,14 @@ if ! actual_sql="$(gzip -dc "$custom_home_dump")" || [ "$actual_sql" != "SELECT 
   exit 1
 fi
 custom_home_dir="${custom_home_marker%/*}"
-if ! nextcloud_sql="$(gzip -dc "$custom_home_dir/databases/postgres__nextcloud.sql.gz")" || [ "$nextcloud_sql" != "SELECT 'family_cloud';" ]; then
-  echo "expected only the explicitly configured Nextcloud database in the shared PostgreSQL dump"
+if ! extra_sql="$(gzip -dc "$custom_home_dir/databases/postgres__documents.sql.gz")" || [ "$extra_sql" != "SELECT 'family_cloud';" ]; then
+  echo "expected only the explicitly configured additional database in the shared PostgreSQL dump"
   exit 1
 fi
 test "$(grep -c '^exec postgres ' "$DOCKER_CALLS_FILE")" = 1
 test -f "$custom_home_dir/configs/pgadmin_config.tar.gz"
 test -f "$custom_home_dir/configs/nginx-manager_data.tar.gz"
-for migrated in n8n docuseal invoice-ninja excalidraw; do
+for migrated in n8n docuseal invoice-ninja excalidraw postiz nextcloud; do
   test ! -e "$custom_home_dir/configs/${migrated}_config.tar.gz"
 done
 
@@ -200,6 +201,24 @@ if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_
   echo "home backup must not access business databases"
   exit 1
 fi
+
+: > "$DOCKER_CALLS_FILE"
+NEXTCLOUD_POSTGRES_CONTAINER=postgres \
+NEXTCLOUD_DATABASE=legacy_cloud \
+IMMICH_HANG=0 \
+BACKUP_ROOT="${tmp_dir}/legacy-home-backups" \
+BACKUP_LOCK_FILE="${tmp_dir}/legacy-home.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"$BACKUP_SCRIPT" > "${tmp_dir}/legacy-home-output" 2>&1 || {
+  cat "${tmp_dir}/legacy-home-output"
+  exit 1
+}
+legacy_marker="$(find "${tmp_dir}/legacy-home-backups" -name .complete -type f)"
+legacy_dir="${legacy_marker%/*}"
+test -n "$legacy_marker"
+test "$(gzip -dc "$legacy_dir/databases/postgres__nextcloud.sql.gz")" = "SELECT 'legacy_cloud';"
+test -f "$legacy_dir/configs/nextcloud_config.tar.gz"
 
 : > "$DOCKER_CALLS_FILE"
 if env -u BACKUP_ROOT "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-refused" 2>&1; then

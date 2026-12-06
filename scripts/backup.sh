@@ -8,7 +8,11 @@ umask 077
 
 case "${1:-}" in
   home)
-    SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    # Keep existing opt-in backups working for previously installed services.
+    if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
+      SERVICES+=" nextcloud"
+    fi
     if [ -n "${HOME_BACKUP_EXTRA_SERVICES:-}" ]; then
       read -r -a extra_services <<< "$HOME_BACKUP_EXTRA_SERVICES"
       for service in "${extra_services[@]}"; do
@@ -16,7 +20,10 @@ case "${1:-}" in
           echo "Invalid HOME_BACKUP_EXTRA_SERVICES entry" >&2
           exit 2
         fi
-        SERVICES+=" $service"
+        case " $SERVICES " in
+          *" $service "*) ;;
+          *) SERVICES+=" $service" ;;
+        esac
       done
     fi
     ;;
@@ -217,6 +224,15 @@ mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   # Select the database in the container without changing the archive name.
   dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
+  if [ -n "${HOME_EXTRA_POSTGRES_CONTAINER:-}" ]; then
+    extra_db="${HOME_EXTRA_POSTGRES_DATABASE:?Set HOME_EXTRA_POSTGRES_DATABASE}"
+    extra_label="${HOME_EXTRA_POSTGRES_LABEL:-$extra_db}"
+    if [[ ! "$extra_label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+      log "ERROR: invalid HOME_EXTRA_POSTGRES_LABEL"
+      exit 2
+    fi
+    dump_pg "$HOME_EXTRA_POSTGRES_CONTAINER" "$extra_db" "$extra_label"
+  fi
   if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
     dump_pg "$NEXTCLOUD_POSTGRES_CONTAINER" "${NEXTCLOUD_DATABASE:-nextcloud}" "nextcloud"
   fi

@@ -13,7 +13,6 @@ include:
   - immich/compose.yaml
   - jellyfin/compose.yaml
   - jellyseerr/compose.yaml
-  - nextcloud/compose.yaml
   - qbittorrents/compose.yaml
   - prowlarr/compose.yaml
   - radarr/compose.yaml

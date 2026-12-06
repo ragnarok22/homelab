@@ -149,7 +149,7 @@ if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   exit 1
 fi
 
-mkdir -p "${tmp_dir}/homelab/"{pgadmin,n8n,docuseal,invoice-ninja,excalidraw}/config
+mkdir -p "${tmp_dir}/homelab/"{pgadmin,n8n,docuseal,invoice-ninja,excalidraw,postiz,nextcloud}/config
 mkdir -p "${tmp_dir}/homelab/nginx-manager/data"
 export ARCHIVE_ATTEMPT_MARKER="${tmp_dir}/archive-attempt"
 export ACTUAL_TAR="$(command -v tar)"
@@ -163,8 +163,9 @@ exec "$ACTUAL_TAR" "$@"
 STUB
 chmod +x "${tmp_dir}/bin/tar"
 : > "$DOCKER_CALLS_FILE"
-NEXTCLOUD_POSTGRES_CONTAINER=postgres \
-NEXTCLOUD_DATABASE=family_cloud \
+HOME_EXTRA_POSTGRES_CONTAINER=postgres \
+HOME_EXTRA_POSTGRES_DATABASE=family_cloud \
+HOME_EXTRA_POSTGRES_LABEL=documents \
 HOME_BACKUP_EXTRA_SERVICES=pgadmin \
 IMMICH_HANG=0 \
 IMMICH_FIXTURE_DB=family_photos \
@@ -185,14 +186,14 @@ if ! actual_sql="$(gzip -dc "$custom_home_dump")" || [ "$actual_sql" != "SELECT 
   exit 1
 fi
 custom_home_dir="${custom_home_marker%/*}"
-if ! nextcloud_sql="$(gzip -dc "$custom_home_dir/databases/postgres__nextcloud.sql.gz")" || [ "$nextcloud_sql" != "SELECT 'family_cloud';" ]; then
-  echo "expected only the explicitly configured Nextcloud database in the shared PostgreSQL dump"
+if ! extra_sql="$(gzip -dc "$custom_home_dir/databases/postgres__documents.sql.gz")" || [ "$extra_sql" != "SELECT 'family_cloud';" ]; then
+  echo "expected only the explicitly configured additional database in the shared PostgreSQL dump"
   exit 1
 fi
 test "$(grep -c '^exec postgres ' "$DOCKER_CALLS_FILE")" = 1
 test -f "$custom_home_dir/configs/pgadmin_config.tar.gz"
 test -f "$custom_home_dir/configs/nginx-manager_data.tar.gz"
-for migrated in n8n docuseal invoice-ninja excalidraw; do
+for migrated in n8n docuseal invoice-ninja excalidraw postiz nextcloud; do
   test ! -e "$custom_home_dir/configs/${migrated}_config.tar.gz"
 done
 
@@ -200,6 +201,75 @@ if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_
   echo "home backup must not access business databases"
   exit 1
 fi
+
+: > "$DOCKER_CALLS_FILE"
+NEXTCLOUD_POSTGRES_CONTAINER=postgres \
+NEXTCLOUD_DATABASE=legacy_cloud \
+IMMICH_HANG=0 \
+BACKUP_ROOT="${tmp_dir}/legacy-home-backups" \
+BACKUP_LOCK_FILE="${tmp_dir}/legacy-home.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"$BACKUP_SCRIPT" > "${tmp_dir}/legacy-home-output" 2>&1 || {
+  cat "${tmp_dir}/legacy-home-output"
+  exit 1
+}
+legacy_marker="$(find "${tmp_dir}/legacy-home-backups" -name .complete -type f)"
+legacy_dir="${legacy_marker%/*}"
+test -n "$legacy_marker"
+test "$(gzip -dc "$legacy_dir/databases/postgres__nextcloud.sql.gz")" = "SELECT 'legacy_cloud';"
+test -f "$legacy_dir/configs/nextcloud_config.tar.gz"
+
+assert_duplicate_dump_rejected() {
+  local name="$1" archive="$2"
+  shift 2
+  local root="${tmp_dir}/${name}-backups" staging="${tmp_dir}/${name}-staging"
+  local previous="$root/2000-01-01_000000"
+  mkdir -p "$previous"
+  touch "$previous/.complete"
+  touch -t 200001010000 "$previous"
+  if env "$@" IMMICH_HANG=0 \
+    BACKUP_ROOT="$root" BACKUP_STAGING_ROOT="$staging" \
+    BACKUP_LOCK_FILE="${tmp_dir}/${name}.lock" \
+    HOMELAB_DIR="${tmp_dir}/homelab" ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+    PRUNE_BACKUPS=1 "$BACKUP_SCRIPT" > "${tmp_dir}/${name}-output" 2>&1; then
+    echo "expected duplicate dump destination $archive to fail"
+    cat "${tmp_dir}/${name}-output"
+    exit 1
+  fi
+  grep -Fq "ERROR: duplicate PostgreSQL archive destination: $archive" "${tmp_dir}/${name}-output"
+  test -f "$previous/.complete"
+  test "$(find "$root" -name .complete -type f)" = "$previous/.complete"
+  test -z "$(find "$staging" -mindepth 1 -print -quit)"
+  test -z "$(find "$root" -mindepth 1 -maxdepth 1 -type d ! -name 2000-01-01_000000 -print -quit)"
+}
+
+assert_duplicate_dump_rejected immich-collision immich_postgres__immich.sql.gz \
+  HOME_EXTRA_POSTGRES_CONTAINER=immich_postgres \
+  HOME_EXTRA_POSTGRES_DATABASE=documents HOME_EXTRA_POSTGRES_LABEL=immich
+
+assert_duplicate_dump_rejected legacy-collision postgres__nextcloud.sql.gz \
+  HOME_EXTRA_POSTGRES_CONTAINER=postgres \
+  HOME_EXTRA_POSTGRES_DATABASE=documents HOME_EXTRA_POSTGRES_LABEL=nextcloud \
+  NEXTCLOUD_POSTGRES_CONTAINER=postgres NEXTCLOUD_DATABASE=legacy_cloud
+
+: > "$DOCKER_CALLS_FILE"
+HOME_EXTRA_POSTGRES_CONTAINER=immich_postgres \
+HOME_EXTRA_POSTGRES_DATABASE=documents \
+IMMICH_HANG=0 IMMICH_FIXTURE_DB=family_photos \
+BACKUP_ROOT="${tmp_dir}/distinct-dumps" \
+BACKUP_LOCK_FILE="${tmp_dir}/distinct-dumps.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"$BACKUP_SCRIPT" > "${tmp_dir}/distinct-dumps-output" 2>&1 || {
+  cat "${tmp_dir}/distinct-dumps-output"
+  exit 1
+}
+distinct_marker="$(find "${tmp_dir}/distinct-dumps" -name .complete -type f)"
+test -n "$distinct_marker"
+distinct_dir="${distinct_marker%/*}"
+test "$(gzip -dc "$distinct_dir/databases/immich_postgres__immich.sql.gz")" = "SELECT 'family_photos';"
+test "$(gzip -dc "$distinct_dir/databases/immich_postgres__documents.sql.gz")" = "SELECT 'documents';"
+(cd "$distinct_dir" && sha256sum --check --status SHA256SUMS)
 
 : > "$DOCKER_CALLS_FILE"
 if env -u BACKUP_ROOT "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-refused" 2>&1; then

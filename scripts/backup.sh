@@ -9,6 +9,16 @@ umask 077
 case "${1:-}" in
   home)
     SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    if [ -n "${HOME_BACKUP_EXTRA_SERVICES:-}" ]; then
+      read -r -a extra_services <<< "$HOME_BACKUP_EXTRA_SERVICES"
+      for service in "${extra_services[@]}"; do
+        if [[ ! "$service" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]; then
+          echo "Invalid HOME_BACKUP_EXTRA_SERVICES entry" >&2
+          exit 2
+        fi
+        SERVICES+=" $service"
+      done
+    fi
     ;;
   business)
     SERVICES="diun excalidraw docuseal invoice-ninja n8n"
@@ -207,6 +217,9 @@ mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   # Select the database in the container without changing the archive name.
   dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
+  if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
+    dump_pg "$NEXTCLOUD_POSTGRES_CONTAINER" "${NEXTCLOUD_DATABASE:-nextcloud}" "nextcloud"
+  fi
 else
   dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
   dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"
@@ -225,6 +238,24 @@ fi
 fi
 
 # --- Service config/data dirs ---
+archive_config() {
+  local output="$1" directory="$2" member="$3" attempt rc
+  for attempt in 1 2 3; do
+    if run_limited "$ARCHIVE_TIMEOUT_SECONDS" tar czf "$output" -C "$directory" "$member" 2>/dev/null; then
+      return 0
+    else
+      rc=$?
+    fi
+    # GNU tar status 1 can indicate a live file changed while it was read.
+    # Never publish the partial attempt, and do not retry hard I/O errors or timeouts.
+    if [ "$rc" -ne 1 ] || [ "$attempt" -eq 3 ]; then
+      return "$rc"
+    fi
+    log "WARNING: archive changed during read; retrying ${member}"
+    sleep 1
+  done
+}
+
 mkdir -p "${DEST}/configs"
 for svc in $SERVICES; do
   svc_dir="${HOMELAB_DIR}/${svc}"
@@ -237,7 +268,7 @@ for svc in $SERVICES; do
     [ -d "${svc_dir}/${subdir}" ] || continue
     log "Archiving ${svc}/${subdir}"
     tmp="${DEST}/configs/${svc}_${subdir}.tar.gz.tmp"
-    if run_limited "$ARCHIVE_TIMEOUT_SECONDS" tar czf "$tmp" -C "$svc_dir" "$subdir" 2>/dev/null; then
+    if archive_config "$tmp" "$svc_dir" "$subdir"; then
       mv "$tmp" "${DEST}/configs/${svc}_${subdir}.tar.gz"
     else
       rm -f "$tmp"

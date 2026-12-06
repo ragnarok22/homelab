@@ -1,58 +1,48 @@
 services:
   n8n:
     image: docker.n8n.io/n8nio/n8n@sha256:239af82b5092901ccf086942e1312a535faf6e329053ba653dad310eba119d19
-    container_name: n8n-production
+    container_name: n8n
     restart: unless-stopped
-    env_file: '${N8N_APP_ENV_FILE:-./.env}'
+    env_file: .env
     environment:
       DB_TYPE: postgresdb
-      DB_POSTGRESDB_HOST: n8n-postgres-production
-      DB_POSTGRESDB_PORT: '5432'
+      DB_POSTGRESDB_HOST: n8n-postgres
+      DB_POSTGRESDB_PORT: "5432"
       DB_POSTGRESDB_DATABASE: n8n
-      DB_POSTGRESDB_USER: n8n
-      N8N_PROTOCOL: https
-      N8N_PROXY_HOPS: '2'
-      N8N_SECURE_COOKIE: 'true'
-      N8N_DIAGNOSTICS_ENABLED: 'false'
     volumes:
-      - '${N8N_APP_DATA:-./data/state}:/home/node/.n8n'
+      - n8n_data:/home/node/.n8n
     depends_on:
       n8n-postgres:
         condition: service_healthy
-    networks: [n8n-internal]
+    networks:
+      - homelab
+      - n8n-internal
+
   n8n-postgres:
-    image: postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
-    container_name: n8n-postgres-production
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    container_name: n8n-postgres
     restart: unless-stopped
-    env_file: '${N8N_POSTGRES_ENV_FILE:-./.env}'
+    env_file: .env
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_DB: postgres
+      POSTGRES_DB: n8n
     volumes:
       - n8n_postgres:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-n8n.sh:ro
     healthcheck:
-      test: [CMD, pg_isready, -U, postgres, -d, postgres]
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 3s
       retries: 15
-    networks: [n8n-internal]
-  n8n-origin:
-    image: nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3
-    restart: unless-stopped
-    ports:
-      - '${BUSINESS_ORIGIN_BIND:-127.0.0.1}:5446:443'
-    volumes:
-      - '${N8N_ORIGIN_CONF:-./config/nginx}:/etc/nginx/conf.d:ro'
-      - '${N8N_ORIGIN_TLS:-./config/tls}:/etc/nginx/tls:ro'
-    depends_on: [n8n]
-    networks: [homelab, n8n-internal]
+    networks:
+      - n8n-internal
+
 networks:
   homelab:
     external: true
   n8n-internal:
-    name: n8n-production-internal
     internal: true
+
 volumes:
+  n8n_data:
   n8n_postgres:
-    external: true
-    name: '${N8N_PG_VOLUME:-n8n-production_postgres_data}'

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared backup implementation for scheduled jobs and the one-off migration.
+# Shared backup implementation for Home and Business deployments.
 # Output: BACKUP_ROOT/YYYY-MM-DD_HHMMSS/
 # Keep database dumps and application state; database volumes are restored logically.
 
@@ -8,38 +8,33 @@ umask 077
 
 case "${1:-}" in
   home)
-    DEFAULT_BACKUP_ROOT=/home/Data/backup_homelab
     SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
     ;;
   business)
-    if [[ "${ALLOW_LEGACY_BUSINESS_BACKUP:-0}" != 1 ]]; then
-      echo "Legacy Business layout only. Use the application-scoped Restic timers for migrated Business services." >&2
-      exit 2
-    fi
-    DEFAULT_BACKUP_ROOT=/var/backups/homelab
     SERVICES="diun excalidraw docuseal invoice-ninja n8n"
-    N8N_POSTGRES_CONTAINER=n8n-postgres
-    ;;
-  migration)
-    if [[ "${BACKUP_ROOT:-}" != /* ]]; then
-      echo "Migration requires an explicit absolute BACKUP_ROOT on approved protected storage" >&2
-      exit 2
-    fi
-    BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$BACKUP_ROOT/.staging}"
-    ALERTS_ENV="${ALERTS_ENV:-/dev/null}"
-    SERVICES="invoice-ninja"
-    N8N_POSTGRES_CONTAINER=postgres
     ;;
   *)
-    echo "Usage: $0 {home|business|migration} (or use backup-home.sh / backup-business.sh)" >&2
+    echo "Usage: $0 {home|business} (or use backup-home.sh / backup-business.sh)" >&2
     exit 2
     ;;
 esac
 
-BACKUP_ROOT="${BACKUP_ROOT:-$DEFAULT_BACKUP_ROOT}"
-BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$(dirname "$BACKUP_ROOT")/.backup_homelab_staging}"
-HOMELAB_DIR="${HOMELAB_DIR:-/root/homelab}"
+if [[ "${BACKUP_ROOT:-}" != /* || "$BACKUP_ROOT" == / ]]; then
+  echo "Set BACKUP_ROOT to an absolute path on private backup storage" >&2
+  exit 2
+fi
+BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$BACKUP_ROOT/.staging}"
+HOMELAB_DIR="${HOMELAB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# Retention is opt-in, and runs only after a new backup has been published.
+PRUNE_BACKUPS="${PRUNE_BACKUPS:-0}"
 KEEP_DAYS="${KEEP_DAYS:-7}"
+IMMICH_POSTGRES_CONTAINER="${IMMICH_POSTGRES_CONTAINER:-immich_postgres}"
+N8N_POSTGRES_CONTAINER="${N8N_POSTGRES_CONTAINER:-n8n-postgres}"
+DOCUSEAL_POSTGRES_CONTAINER="${DOCUSEAL_POSTGRES_CONTAINER:-docuseal-postgres}"
+INVOICE_DB_CONTAINER="${INVOICE_DB_CONTAINER:-invoice-ninja-db}"
+N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
+DOCUSEAL_CONTAINER="${DOCUSEAL_CONTAINER:-docuseal}"
+INVOICE_APP_CONTAINER="${INVOICE_APP_CONTAINER:-invoice-ninja-app}"
 LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/homelab-backup.lock}"
 COMMAND_TIMEOUT_SECONDS="${BACKUP_COMMAND_TIMEOUT_SECONDS:-1800}"
 ARCHIVE_TIMEOUT_SECONDS="${BACKUP_ARCHIVE_TIMEOUT_SECONDS:-1800}"
@@ -47,9 +42,6 @@ MAX_SECONDS="${BACKUP_MAX_SECONDS:-5400}"
 KILL_AFTER_SECONDS="${BACKUP_KILL_AFTER_SECONDS:-60}"
 PG_DUMP_LOCK_TIMEOUT="${PG_DUMP_LOCK_TIMEOUT:-5min}"
 ALERTS_ENV="${ALERTS_ENV:-${HOMELAB_DIR}/scripts/alerts.env}"
-if [ "$1" = migration ]; then
-  unset NTFY_URL NTFY_TOPIC KUMA_BACKUP_PUSH_URL
-fi
 
 DATE=$(date '+%Y-%m-%d_%H%M%S')
 DEST="${BACKUP_STAGING_ROOT}/${DATE}"
@@ -162,7 +154,22 @@ finish() {
   fi
 
   touch "${DEST}/.complete"
-  mv "$DEST" "$FINAL_DEST"
+  if ! mv "$DEST" "$FINAL_DEST"; then
+    log "ERROR: failed to publish backup"
+    push_kuma down backup-failed
+    notify_ntfy "Backup failed" "urgent" "warning" "Could not publish backup on $(hostname)."
+    exit 1
+  fi
+
+  if [ "$PRUNE_BACKUPS" = 1 ]; then
+    log "Pruning completed backups older than ${KEEP_DAYS} days"
+    if ! run_limited 300 find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec test -f '{}/.complete' \; -exec rm -rf {} +; then
+      log "WARNING: backup retention failed"
+      push_kuma down retention-failed
+      notify_ntfy "Backup retention failed" "urgent" "warning" "Backup created, retention failed on $(hostname)."
+      exit 1
+    fi
+  fi
 
   push_kuma up backup-ok
   if [ "${NTFY_NOTIFY_SUCCESS:-false}" = "true" ]; then
@@ -174,9 +181,6 @@ finish() {
 trap finish EXIT
 
 mkdir -p "$BACKUP_ROOT" "$BACKUP_STAGING_ROOT"
-if [ "$1" != migration ]; then
-  find "$BACKUP_STAGING_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime +1 -exec rm -rf {} + 2>/dev/null || true
-fi
 mkdir -p "$DEST"
 log "=== Starting backup: ${FINAL_DEST} ==="
 
@@ -202,19 +206,19 @@ dump_pg() {
 mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   # Select the database in the container without changing the archive name.
-  dump_pg "immich_postgres" "" "immich"
+  dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
 else
-  dump_pg "$N8N_POSTGRES_CONTAINER" "n8n"
-  dump_pg "docuseal-postgres" "docuseal"
+  dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
+  dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"
 
 # --- MySQL dump (Invoice Ninja) ---
-log "Dumping mysql: invoice-ninja-db/ninja"
-tmp="${DEST}/databases/invoice-ninja-db__ninja.sql.gz.tmp"
-if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec invoice-ninja-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --set-gtid-purged=OFF ninja' | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
-  mv "$tmp" "${DEST}/databases/invoice-ninja-db__ninja.sql.gz"
+log "Dumping mysql: ${INVOICE_DB_CONTAINER}/configured MYSQL_DATABASE"
+tmp="${DEST}/databases/${INVOICE_DB_CONTAINER}__ninja.sql.gz.tmp"
+if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$INVOICE_DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --set-gtid-purged=OFF -- "${MYSQL_DATABASE:?MYSQL_DATABASE must be set}"' | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  mv "$tmp" "${DEST}/databases/${INVOICE_DB_CONTAINER}__ninja.sql.gz"
 else
   rm -f "$tmp"
-  log "ERROR: mysqldump failed for invoice-ninja-db"
+  log "ERROR: mysqldump failed for $INVOICE_DB_CONTAINER"
   ERRORS=$((ERRORS + 1))
 fi
 
@@ -225,13 +229,9 @@ mkdir -p "${DEST}/configs"
 for svc in $SERVICES; do
   svc_dir="${HOMELAB_DIR}/${svc}"
   [ -d "$svc_dir" ] || continue
-  if [ "$1" = migration ]; then
-    subdirs=(nginx php)
-  else
-    subdirs=(config data appdata letsencrypt)
-    if [ "$svc" = invoice-ninja ]; then
-      subdirs+=(nginx php)
-    fi
+  subdirs=(config data appdata letsencrypt)
+  if [ "$svc" = invoice-ninja ]; then
+    subdirs+=(nginx php)
   fi
   for subdir in "${subdirs[@]}"; do
     [ -d "${svc_dir}/${subdir}" ] || continue
@@ -270,17 +270,11 @@ archive_volume() {
   fi
 }
 
-if [ "$1" != home ]; then
-  archive_volume n8n /home/node/.n8n n8n_data
-  archive_volume invoice-ninja-app /var/www/html/public invoice_ninja_public
-  archive_volume invoice-ninja-app /var/www/html/storage invoice_ninja_storage
-  archive_volume docuseal /data/docuseal docuseal_data
-fi
-
-# --- Cleanup old backups ---
-if [ "$1" != migration ]; then
-  log "Pruning backups older than ${KEEP_DAYS} days"
-  run_limited 300 find "$BACKUP_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+if [ "$1" = business ]; then
+  archive_volume "$N8N_CONTAINER" /home/node/.n8n n8n_data
+  archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/public invoice_ninja_public
+  archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/storage invoice_ninja_storage
+  archive_volume "$DOCUSEAL_CONTAINER" /data/docuseal docuseal_data
 fi
 
 if [ "$ERRORS" -gt 0 ]; then

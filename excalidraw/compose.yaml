@@ -4,14 +4,9 @@ services:
     container_name: excalidraw
     restart: unless-stopped
     env_file: .env
-    environment:
-      NGINX_ENVSUBST_FILTER: '^HOME_NPM_IP$'
-    ports:
-      - '${BUSINESS_ORIGIN_BIND:-127.0.0.1}:5443:443'
-    volumes:
-      - '${EXCALIDRAW_TLS_DIR:-./config/tls}:/etc/nginx/tls:ro'
-      - './origin.conf.template:/etc/nginx/templates/default.conf.template:ro'
-    networks: [homelab]
+    networks:
+      - homelab
+
 networks:
   homelab:
     external: true

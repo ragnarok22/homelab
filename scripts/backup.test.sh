@@ -46,8 +46,13 @@ case "$*" in
     shift 2
     exec "$@"
     ;;
-  "exec n8n-postgres "*|"exec docuseal-postgres "*|"exec postgres "*)
+  "exec n8n-postgres "*|"exec postgres "*)
     export POSTGRES_USER=fixture POSTGRES_DB=postgres
+    shift 2
+    exec "$@"
+    ;;
+  "exec docuseal-postgres "*)
+    export POSTGRES_USER=fixture POSTGRES_DB="${DOCUSEAL_FIXTURE_DB:-docuseal}"
     shift 2
     exec "$@"
     ;;
@@ -169,13 +174,13 @@ if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_
 fi
 
 : > "$DOCKER_CALLS_FILE"
-if "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-refused" 2>&1; then
-  echo "legacy business backup must require explicit opt-in"
+if env -u BACKUP_ROOT "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-refused" 2>&1; then
+  echo "backup must require an explicit private destination"
   exit 1
 fi
-grep -Fq 'Legacy Business layout only' "${tmp_dir}/business-refused"
+grep -Fq 'Set BACKUP_ROOT' "${tmp_dir}/business-refused"
+test ! -s "$DOCKER_CALLS_FILE"
 
-ALLOW_LEGACY_BUSINESS_BACKUP=1 \
 BACKUP_ROOT="${tmp_dir}/business-backups" \
 BACKUP_STAGING_ROOT="${tmp_dir}/business-staging" \
 BACKUP_LOCK_FILE="${tmp_dir}/business.lock" \
@@ -217,43 +222,31 @@ for dump in n8n-postgres__n8n docuseal-postgres__docuseal invoice-ninja-db__ninj
 done
 
 : > "$DOCKER_CALLS_FILE"
-mkdir -p "${tmp_dir}/homelab/invoice-ninja/"{nginx,php} "${tmp_dir}/homelab/nginx-manager/data"
-printf 'synthetic secret\n' > "${tmp_dir}/homelab/invoice-ninja/.env"
+mkdir -p "${tmp_dir}/homelab/invoice-ninja/"{nginx,php}
 printf 'synthetic nginx config\n' > "${tmp_dir}/homelab/invoice-ninja/nginx/in-vhost.conf"
 printf 'synthetic php config\n' > "${tmp_dir}/homelab/invoice-ninja/php/php.ini"
-printf 'unrelated proxy state\n' > "${tmp_dir}/homelab/nginx-manager/data/fixture"
+mkdir -p "${tmp_dir}/shared-backups/2000-01-01_000000"
+touch "${tmp_dir}/shared-backups/2000-01-01_000000/.complete"
+touch -t 200001010000 "${tmp_dir}/shared-backups/2000-01-01_000000"
 
-if env -u BACKUP_ROOT "${SCRIPT_DIR}/backup.sh" migration > "${tmp_dir}/no-root-output" 2>&1; then
-  echo "migration backup must require an explicit protected destination"
-  exit 1
-fi
-grep -q 'requires an explicit.*BACKUP_ROOT' "${tmp_dir}/no-root-output"
-test ! -s "$DOCKER_CALLS_FILE"
-
-mkdir -p "${tmp_dir}/migration-backups/2000-01-01_000000"
-touch -t 200001010000 "${tmp_dir}/migration-backups/2000-01-01_000000"
-BACKUP_ROOT="${tmp_dir}/migration-backups" \
-BACKUP_STAGING_ROOT="${tmp_dir}/migration-staging" \
-BACKUP_LOCK_FILE="${tmp_dir}/migration.lock" \
+N8N_POSTGRES_CONTAINER=postgres \
+DOCUSEAL_FIXTURE_DB=custom_documents \
+BACKUP_ROOT="${tmp_dir}/shared-backups" \
+BACKUP_LOCK_FILE="${tmp_dir}/shared.lock" \
 HOMELAB_DIR="${tmp_dir}/homelab" \
-"${SCRIPT_DIR}/backup.sh" migration > "${tmp_dir}/migration-output" 2>&1 || {
-  cat "${tmp_dir}/migration-output"
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/shared-output" 2>&1 || {
+  cat "${tmp_dir}/shared-output"
   exit 1
 }
-migration_marker="$(find "${tmp_dir}/migration-backups" -name .complete -type f)"
-migration_dir="${migration_marker%/*}"
-test -n "$migration_marker"
-test -d "${tmp_dir}/migration-backups/2000-01-01_000000"
-test "$(gzip -dc "$migration_dir/databases/postgres__n8n.sql.gz")" = "SELECT 'n8n';"
-test "$(gzip -dc "$migration_dir/databases/docuseal-postgres__docuseal.sql.gz")" = "SELECT 'docuseal';"
-test "$(gzip -dc "$migration_dir/databases/invoice-ninja-db__ninja.sql.gz")" = 'create table ok(id int);'
-! grep -Eq '^exec (n8n-postgres|immich_postgres|postiz[^ ]*) ' "$DOCKER_CALLS_FILE" || exit 1
-test ! -e "$migration_dir/configs/nginx-manager_data.tar.gz"
-test "$(tar -xzOf "$migration_dir/configs/invoice-ninja_nginx.tar.gz" nginx/in-vhost.conf)" = 'synthetic nginx config'
-test "$(tar -xzOf "$migration_dir/configs/invoice-ninja_php.tar.gz" php/php.ini)" = 'synthetic php config'
-test "$(stat -c %a "$migration_dir")" = 700
-(cd "$migration_dir" && sha256sum --check --status SHA256SUMS)
-for volume in n8n_data invoice_ninja_public invoice_ninja_storage docuseal_data; do
-  test -s "$migration_dir/volumes/$volume.tar.gz"
-done
-echo "backup timeout, lock, deployment and migration scope tests passed"
+shared_marker="$(find "${tmp_dir}/shared-backups" -name .complete -type f ! -path '*/2000-01-01_000000/*')"
+shared_dir="${shared_marker%/*}"
+test -n "$shared_marker"
+test -d "${tmp_dir}/shared-backups/2000-01-01_000000"
+test "$(gzip -dc "$shared_dir/databases/postgres__n8n.sql.gz")" = "SELECT 'n8n';"
+test "$(gzip -dc "$shared_dir/databases/docuseal-postgres__docuseal.sql.gz")" = "SELECT 'custom_documents';"
+test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_nginx.tar.gz" nginx/in-vhost.conf)" = 'synthetic nginx config'
+test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_php.tar.gz" php/php.ini)" = 'synthetic php config'
+test "$(stat -c %a "$shared_dir")" = 700
+(cd "$shared_dir" && sha256sum --check --status SHA256SUMS)
+echo "backup timeout, lock, deployment scope and integrity tests passed"

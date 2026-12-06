@@ -1,6 +1,6 @@
 services:
   pgadmin:
-    image: dpage/pgadmin4:latest
+    image: dpage/pgadmin4:9.19.0
     container_name: pgadmin
     restart: always
     env_file:
@@ -23,7 +23,7 @@ services:
     #   - 8888:80
 
   postgres:
-    image: postgres:17
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     container_name: postgres
     restart: always
     # set shared memory limit when using docker compose

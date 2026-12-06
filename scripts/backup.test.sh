@@ -27,6 +27,14 @@ exec "$@"
 STUB
 chmod +x "${tmp_dir}/bin/flock"
 
+cat > "${tmp_dir}/bin/pg_dump" <<'STUB'
+#!/bin/bash
+set -eu
+database="${@: -1}"
+printf "SELECT '%s';\n" "${database#--dbname=}"
+STUB
+chmod +x "${tmp_dir}/bin/pg_dump"
+
 cat > "${tmp_dir}/bin/docker" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "${DOCKER_CALLS_FILE}"
@@ -34,12 +42,19 @@ printf '%s\n' "$*" >> "${DOCKER_CALLS_FILE}"
 case "$*" in
   "exec immich_postgres "*)
     if [ "${IMMICH_HANG:-1}" = 1 ]; then sleep 10; fi
-    printf '%s\n' 'select 1;'
-    exit 0
+    export POSTGRES_USER=fixture POSTGRES_DB="${IMMICH_FIXTURE_DB:-immich}"
+    shift 2
+    exec "$@"
     ;;
-  "exec n8n-postgres "*|"exec docuseal-postgres "*)
-    printf '%s\n' 'select 1;'
-    exit 0
+  "exec n8n-postgres "*|"exec postgres "*)
+    export POSTGRES_USER=fixture POSTGRES_DB=postgres
+    shift 2
+    exec "$@"
+    ;;
+  "exec docuseal-postgres "*)
+    export POSTGRES_USER=fixture POSTGRES_DB="${DOCUSEAL_FIXTURE_DB:-docuseal}"
+    shift 2
+    exec "$@"
     ;;
   "exec invoice-ninja-db "*)
     printf '%s\n' 'create table ok(id int);'
@@ -91,7 +106,7 @@ if [ "$status" -eq 0 ]; then
   exit 1
 fi
 
-if ! grep -q "ERROR: pg_dump failed for immich_postgres/immich" "${tmp_dir}/output"; then
+if ! grep -Fq "ERROR: pg_dump failed for immich_postgres/configured POSTGRES_DB" "${tmp_dir}/output"; then
   echo "expected hung pg_dump to be reported as a failed dump"
   cat "${tmp_dir}/output"
   exit 1
@@ -134,12 +149,38 @@ if ! grep -q "another backup is already running" "${tmp_dir}/lock-output"; then
   exit 1
 fi
 
+IMMICH_HANG=0 \
+IMMICH_FIXTURE_DB=family_photos \
+BACKUP_ROOT="${tmp_dir}/custom-home-backups" \
+BACKUP_STAGING_ROOT="${tmp_dir}/custom-home-staging" \
+BACKUP_LOCK_FILE="${tmp_dir}/custom-home.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"$BACKUP_SCRIPT" > "${tmp_dir}/custom-home-output" 2>&1 || {
+  cat "${tmp_dir}/custom-home-output"
+  exit 1
+}
+custom_home_marker="$(find "${tmp_dir}/custom-home-backups" -name .complete -type f)"
+test -n "$custom_home_marker"
+custom_home_dump="${custom_home_marker%/*}/databases/immich_postgres__immich.sql.gz"
+if ! actual_sql="$(gzip -dc "$custom_home_dump")" || [ "$actual_sql" != "SELECT 'family_photos';" ]; then
+  printf 'expected custom Immich database family_photos in published dump, got: %s\n' "${actual_sql:-<missing>}"
+  exit 1
+fi
+
 if grep -Eq '^exec (n8n-postgres|docuseal-postgres|invoice-ninja-db) ' "$DOCKER_CALLS_FILE"; then
   echo "home backup must not access business databases"
   exit 1
 fi
 
 : > "$DOCKER_CALLS_FILE"
+if env -u BACKUP_ROOT "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/business-refused" 2>&1; then
+  echo "backup must require an explicit private destination"
+  exit 1
+fi
+grep -Fq 'Set BACKUP_ROOT' "${tmp_dir}/business-refused"
+test ! -s "$DOCKER_CALLS_FILE"
+
 BACKUP_ROOT="${tmp_dir}/business-backups" \
 BACKUP_STAGING_ROOT="${tmp_dir}/business-staging" \
 BACKUP_LOCK_FILE="${tmp_dir}/business.lock" \
@@ -169,7 +210,7 @@ if [ -z "$complete_marker" ]; then
 fi
 
 for dump in n8n-postgres__n8n docuseal-postgres__docuseal invoice-ninja-db__ninja; do
-  expected_sql='select 1;'
+  expected_sql="SELECT '${dump##*__}';"
   if [ "$dump" = invoice-ninja-db__ninja ]; then
     expected_sql='create table ok(id int);'
   fi
@@ -179,4 +220,33 @@ for dump in n8n-postgres__n8n docuseal-postgres__docuseal invoice-ninja-db__ninj
     exit 1
   fi
 done
-echo "backup timeout, lock and deployment scope tests passed"
+
+: > "$DOCKER_CALLS_FILE"
+mkdir -p "${tmp_dir}/homelab/invoice-ninja/"{nginx,php}
+printf 'synthetic nginx config\n' > "${tmp_dir}/homelab/invoice-ninja/nginx/in-vhost.conf"
+printf 'synthetic php config\n' > "${tmp_dir}/homelab/invoice-ninja/php/php.ini"
+mkdir -p "${tmp_dir}/shared-backups/2000-01-01_000000"
+touch "${tmp_dir}/shared-backups/2000-01-01_000000/.complete"
+touch -t 200001010000 "${tmp_dir}/shared-backups/2000-01-01_000000"
+
+N8N_POSTGRES_CONTAINER=postgres \
+DOCUSEAL_FIXTURE_DB=custom_documents \
+BACKUP_ROOT="${tmp_dir}/shared-backups" \
+BACKUP_LOCK_FILE="${tmp_dir}/shared.lock" \
+HOMELAB_DIR="${tmp_dir}/homelab" \
+ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+"${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/shared-output" 2>&1 || {
+  cat "${tmp_dir}/shared-output"
+  exit 1
+}
+shared_marker="$(find "${tmp_dir}/shared-backups" -name .complete -type f ! -path '*/2000-01-01_000000/*')"
+shared_dir="${shared_marker%/*}"
+test -n "$shared_marker"
+test -d "${tmp_dir}/shared-backups/2000-01-01_000000"
+test "$(gzip -dc "$shared_dir/databases/postgres__n8n.sql.gz")" = "SELECT 'n8n';"
+test "$(gzip -dc "$shared_dir/databases/docuseal-postgres__docuseal.sql.gz")" = "SELECT 'custom_documents';"
+test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_nginx.tar.gz" nginx/in-vhost.conf)" = 'synthetic nginx config'
+test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_php.tar.gz" php/php.ini)" = 'synthetic php config'
+test "$(stat -c %a "$shared_dir")" = 700
+(cd "$shared_dir" && sha256sum --check --status SHA256SUMS)
+echo "backup timeout, lock, deployment scope and integrity tests passed"

@@ -1,18 +1,17 @@
 #!/bin/bash
-# Shared backup implementation. Use backup-home.sh or backup-business.sh.
+# Shared backup implementation for Home and Business deployments.
 # Output: BACKUP_ROOT/YYYY-MM-DD_HHMMSS/
 # Keep database dumps and application state; database volumes are restored logically.
 
 set -euo pipefail
+umask 077
 
 case "${1:-}" in
   home)
-    DEFAULT_BACKUP_ROOT=/home/Data/backup_homelab
     SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
     ;;
   business)
-    DEFAULT_BACKUP_ROOT=/var/backups/homelab
-    SERVICES="cloudflared nginx-manager diun excalidraw docuseal invoice-ninja n8n"
+    SERVICES="diun excalidraw docuseal invoice-ninja n8n"
     ;;
   *)
     echo "Usage: $0 {home|business} (or use backup-home.sh / backup-business.sh)" >&2
@@ -20,10 +19,22 @@ case "${1:-}" in
     ;;
 esac
 
-BACKUP_ROOT="${BACKUP_ROOT:-$DEFAULT_BACKUP_ROOT}"
-BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$(dirname "$BACKUP_ROOT")/.backup_homelab_staging}"
-HOMELAB_DIR="${HOMELAB_DIR:-/root/homelab}"
+if [[ "${BACKUP_ROOT:-}" != /* || "$BACKUP_ROOT" == / ]]; then
+  echo "Set BACKUP_ROOT to an absolute path on private backup storage" >&2
+  exit 2
+fi
+BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$BACKUP_ROOT/.staging}"
+HOMELAB_DIR="${HOMELAB_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# Retention is opt-in, and runs only after a new backup has been published.
+PRUNE_BACKUPS="${PRUNE_BACKUPS:-0}"
 KEEP_DAYS="${KEEP_DAYS:-7}"
+IMMICH_POSTGRES_CONTAINER="${IMMICH_POSTGRES_CONTAINER:-immich_postgres}"
+N8N_POSTGRES_CONTAINER="${N8N_POSTGRES_CONTAINER:-n8n-postgres}"
+DOCUSEAL_POSTGRES_CONTAINER="${DOCUSEAL_POSTGRES_CONTAINER:-docuseal-postgres}"
+INVOICE_DB_CONTAINER="${INVOICE_DB_CONTAINER:-invoice-ninja-db}"
+N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
+DOCUSEAL_CONTAINER="${DOCUSEAL_CONTAINER:-docuseal}"
+INVOICE_APP_CONTAINER="${INVOICE_APP_CONTAINER:-invoice-ninja-app}"
 LOCK_FILE="${BACKUP_LOCK_FILE:-/var/lock/homelab-backup.lock}"
 COMMAND_TIMEOUT_SECONDS="${BACKUP_COMMAND_TIMEOUT_SECONDS:-1800}"
 ARCHIVE_TIMEOUT_SECONDS="${BACKUP_ARCHIVE_TIMEOUT_SECONDS:-1800}"
@@ -143,7 +154,22 @@ finish() {
   fi
 
   touch "${DEST}/.complete"
-  mv "$DEST" "$FINAL_DEST"
+  if ! mv "$DEST" "$FINAL_DEST"; then
+    log "ERROR: failed to publish backup"
+    push_kuma down backup-failed
+    notify_ntfy "Backup failed" "urgent" "warning" "Could not publish backup on $(hostname)."
+    exit 1
+  fi
+
+  if [ "$PRUNE_BACKUPS" = 1 ]; then
+    log "Pruning completed backups older than ${KEEP_DAYS} days"
+    if ! run_limited 300 find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec test -f '{}/.complete' \; -exec rm -rf {} +; then
+      log "WARNING: backup retention failed"
+      push_kuma down retention-failed
+      notify_ntfy "Backup retention failed" "urgent" "warning" "Backup created, retention failed on $(hostname)."
+      exit 1
+    fi
+  fi
 
   push_kuma up backup-ok
   if [ "${NTFY_NOTIFY_SUCCESS:-false}" = "true" ]; then
@@ -155,40 +181,44 @@ finish() {
 trap finish EXIT
 
 mkdir -p "$BACKUP_ROOT" "$BACKUP_STAGING_ROOT"
-find "$BACKUP_STAGING_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime +1 -exec rm -rf {} + 2>/dev/null || true
 mkdir -p "$DEST"
 log "=== Starting backup: ${FINAL_DEST} ==="
 
 # --- PostgreSQL dumps ---
 dump_pg() {
   local container="$1" db="$2"
-  local outfile="${DEST}/databases/${container}__${db}.sql.gz"
-  log "Dumping postgres: ${container}/${db}"
+  local archive_label="${3:-$db}"
+  local outfile="${DEST}/databases/${container}__${archive_label}.sql.gz"
+  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   local tmp="${outfile}.tmp"
-  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c 'pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' sh "$PG_DUMP_LOCK_TIMEOUT" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c '
+      database=${2:-${POSTGRES_DB:?POSTGRES_DB must be set}}
+      exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$database"
+    ' sh "$PG_DUMP_LOCK_TIMEOUT" "$db" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
     mv "$tmp" "$outfile"
   else
     rm -f "$tmp"
-    log "ERROR: pg_dump failed for ${container}/${db}"
+    log "ERROR: pg_dump failed for ${container}/${db:-configured POSTGRES_DB}"
     ERRORS=$((ERRORS + 1))
   fi
 }
 
 mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
-  dump_pg "immich_postgres" "immich"
+  # Select the database in the container without changing the archive name.
+  dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
 else
-  dump_pg "n8n-postgres" "n8n"
-  dump_pg "docuseal-postgres" "docuseal"
+  dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
+  dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"
 
 # --- MySQL dump (Invoice Ninja) ---
-log "Dumping mysql: invoice-ninja-db/ninja"
-tmp="${DEST}/databases/invoice-ninja-db__ninja.sql.gz.tmp"
-if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec invoice-ninja-db sh -c "mysqldump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" --single-transaction --set-gtid-purged=OFF ninja" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
-  mv "$tmp" "${DEST}/databases/invoice-ninja-db__ninja.sql.gz"
+log "Dumping mysql: ${INVOICE_DB_CONTAINER}/configured MYSQL_DATABASE"
+tmp="${DEST}/databases/${INVOICE_DB_CONTAINER}__ninja.sql.gz.tmp"
+if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$INVOICE_DB_CONTAINER" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --set-gtid-purged=OFF -- "${MYSQL_DATABASE:?MYSQL_DATABASE must be set}"' | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  mv "$tmp" "${DEST}/databases/${INVOICE_DB_CONTAINER}__ninja.sql.gz"
 else
   rm -f "$tmp"
-  log "ERROR: mysqldump failed for invoice-ninja-db"
+  log "ERROR: mysqldump failed for $INVOICE_DB_CONTAINER"
   ERRORS=$((ERRORS + 1))
 fi
 
@@ -199,7 +229,11 @@ mkdir -p "${DEST}/configs"
 for svc in $SERVICES; do
   svc_dir="${HOMELAB_DIR}/${svc}"
   [ -d "$svc_dir" ] || continue
-  for subdir in config data appdata letsencrypt; do
+  subdirs=(config data appdata letsencrypt)
+  if [ "$svc" = invoice-ninja ]; then
+    subdirs+=(nginx php)
+  fi
+  for subdir in "${subdirs[@]}"; do
     [ -d "${svc_dir}/${subdir}" ] || continue
     log "Archiving ${svc}/${subdir}"
     tmp="${DEST}/configs/${svc}_${subdir}.tar.gz.tmp"
@@ -237,19 +271,23 @@ archive_volume() {
 }
 
 if [ "$1" = business ]; then
-  archive_volume n8n /home/node/.n8n n8n_data
-  archive_volume invoice-ninja-app /var/www/html/public invoice_ninja_public
-  archive_volume invoice-ninja-app /var/www/html/storage invoice_ninja_storage
-  archive_volume docuseal /data/docuseal docuseal_data
+  archive_volume "$N8N_CONTAINER" /home/node/.n8n n8n_data
+  archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/public invoice_ninja_public
+  archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/storage invoice_ninja_storage
+  archive_volume "$DOCUSEAL_CONTAINER" /data/docuseal docuseal_data
 fi
-
-# --- Cleanup old backups ---
-log "Pruning backups older than ${KEEP_DAYS} days"
-run_limited 300 find "$BACKUP_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null || true
 
 if [ "$ERRORS" -gt 0 ]; then
   log "=== Backup finished with ${ERRORS} error(s) ==="
   exit 1
-else
-  log "=== Backup complete ==="
 fi
+
+# Hash the complete artifact set before the EXIT trap publishes it.
+if ! run_limited "$ARCHIVE_TIMEOUT_SECONDS" bash -o pipefail -c '
+  cd "$1" && LC_ALL=C find databases configs volumes -type f -print0 |
+    LC_ALL=C sort -z | xargs -0 -r sha256sum > SHA256SUMS && sha256sum --check --status SHA256SUMS
+' bash "$DEST"; then
+  log "ERROR: failed to generate or verify backup checksums"
+  exit 1
+fi
+log "=== Backup complete ==="

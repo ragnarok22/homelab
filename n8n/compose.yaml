@@ -1,16 +1,14 @@
 services:
   n8n:
-    image: docker.n8n.io/n8nio/n8n
+    image: docker.n8n.io/n8nio/n8n@sha256:239af82b5092901ccf086942e1312a535faf6e329053ba653dad310eba119d19
     container_name: n8n
-    restart: always
-    env_file:
-      - path: .env
-        required: true
+    restart: unless-stopped
+    env_file: .env
     environment:
-      - DB_TYPE=postgresdb
-      - DB_POSTGRESDB_HOST=n8n-postgres
-      - DB_POSTGRESDB_PORT=5432
-      - DB_POSTGRESDB_DATABASE=n8n
+      DB_TYPE: postgresdb
+      DB_POSTGRESDB_HOST: n8n-postgres
+      DB_POSTGRESDB_PORT: "5432"
+      DB_POSTGRESDB_DATABASE: n8n
     volumes:
       - n8n_data:/home/node/.n8n
     depends_on:
@@ -21,20 +19,21 @@ services:
       - n8n-internal
 
   n8n-postgres:
-    image: postgres:17
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     container_name: n8n-postgres
     restart: unless-stopped
+    env_file: .env
     environment:
-      POSTGRES_USER: ${DB_POSTGRESDB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_POSTGRESDB_PASSWORD:?Set DB_POSTGRESDB_PASSWORD in n8n/.env}
+      POSTGRES_USER: postgres
       POSTGRES_DB: n8n
     volumes:
       - n8n_postgres:/var/lib/postgresql/data
+      - ./init-db.sh:/docker-entrypoint-initdb.d/10-n8n.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 15
     networks:
       - n8n-internal
 

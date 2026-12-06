@@ -27,9 +27,22 @@ info.txt
 scripts/alerts.env
 
 # Personal files and config
-custom/*.md
+custom/
 
-# Service runtime state (never commit migrated application data)
+# Service runtime state
 **/appdata/
 **/letsencrypt/
 **/.env.docker
+**/*.private.env
+**/private/
+**/*.key
+**/*.pem
+**/*.p12
+**/*.dump
+**/*.sql.gz
+**/*.sqlite*
+
+# Local deployment overrides
+**/compose.override.yaml
+**/compose.*.override.yaml
+**/compose.*.private.yaml

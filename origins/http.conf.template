@@ -1,0 +1,33 @@
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 443 ssl;
+    server_name _;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_certificate /etc/nginx/tls/origin.crt;
+    ssl_certificate_key /etc/nginx/tls/origin.key;
+    ssl_client_certificate /etc/nginx/tls/ca.crt;
+    ssl_verify_client on;
+    allow ${PROXY_SOURCE_IP};
+    deny all;
+    server_tokens off;
+    client_max_body_size 100M;
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    location / {
+        set $backend ${APP_UPSTREAM};
+        proxy_pass http://$backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_buffering off;
+    }
+}

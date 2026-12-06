@@ -1,54 +1,59 @@
 services:
   invoice-ninja-nginx:
-    image: nginx:latest
+    image: nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3
     container_name: invoice-ninja-nginx
     restart: unless-stopped
-    # ports:
-    #   - "9900:80"
     volumes:
-      - ./nginx/in-vhost.conf:/etc/nginx/conf.d/in-vhost.conf:ro
+      - ./nginx/in-vhost.conf:/etc/nginx/conf.d/default.conf:ro
       - invoice_ninja_public:/var/www/html/public:ro
       - invoice_ninja_storage:/var/www/html/storage:ro
     depends_on:
       - invoice-ninja-app
     networks:
       - homelab
+      - invoice-internal
 
   invoice-ninja-app:
-    image: invoiceninja/invoiceninja-debian:5
+    image: invoiceninja/invoiceninja-debian:5@sha256:e1b63474b7d95268eb82430b78d759ca5872e8cf626d15cbb76e5d078c577f7f
     container_name: invoice-ninja-app
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: true
+    env_file: .env
     environment:
       IS_DOCKER: "true"
     volumes:
       - ./.env:/var/www/html/.env:rw
       - ./php/php.ini:/usr/local/etc/php/php.ini:ro
       - ./php/php-cli.ini:/usr/local/etc/php/php-cli.ini:ro
-      - invoice_ninja_public:/var/www/html/public:rw
-      - invoice_ninja_storage:/var/www/html/storage:rw
+      - invoice_ninja_public:/var/www/html/public
+      - invoice_ninja_storage:/var/www/html/storage
     depends_on:
-      - invoice-ninja-db
+      invoice-ninja-db:
+        condition: service_healthy
     networks:
-      - homelab
+      - invoice-internal
+      - invoice-egress
 
   invoice-ninja-db:
-    image: mysql:9
+    image: mysql:9.7.4@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330
     container_name: invoice-ninja-db
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: true
+    env_file: .env
     volumes:
       - invoice_ninja_db:/var/lib/mysql
+    healthcheck:
+      test: [CMD-SHELL, 'mysqladmin ping --silent']
+      interval: 5s
+      timeout: 3s
+      retries: 16
     networks:
-      - homelab
+      - invoice-internal
 
 networks:
   homelab:
     external: true
+  invoice-internal:
+    internal: true
+  invoice-egress:
 
 volumes:
   invoice_ninja_public:

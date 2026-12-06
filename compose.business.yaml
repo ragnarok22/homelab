@@ -2,8 +2,6 @@
 name: homelab
 
 include:
-  - cloudflared/compose.yaml
-  - nginx-manager/compose.yaml
   - diun/compose.yaml
   - excalidraw/compose.yaml
   - docuseal/compose.yaml

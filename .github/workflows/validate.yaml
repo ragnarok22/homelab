@@ -43,6 +43,12 @@ jobs:
             docker compose -f "$file" config --quiet
           done
 
+      - name: Validate private database topology
+        run: docker compose -f compose.business.yaml config --format json | python3 scripts/check-business-compose.py
+
+      - name: Validate optional mTLS origins
+        run: docker compose --env-file origins/example.env -f compose.mtls.yaml config --quiet
+
       - name: Check service deployment coverage
         run: |
           for file in */compose.yaml; do

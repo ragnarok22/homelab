@@ -1,0 +1,32 @@
+server {
+    listen 443 ssl default_server;
+    server_name ${ORIGIN_SERVER_NAME};
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_certificate /etc/nginx/tls/origin.crt;
+    ssl_certificate_key /etc/nginx/tls/origin.key;
+    ssl_client_certificate /etc/nginx/tls/ca.crt;
+    ssl_verify_client on;
+    allow ${HOME_NPM_IP};
+    deny all;
+    add_header X-Origin-Generation ${ORIGIN_GENERATION} always;
+    if ($http_x_business_cutover != ${ORIGIN_GATE_TOKEN}) { return 503; }
+    server_tokens off;
+    client_max_body_size 100M;
+    root /var/www/html/public;
+    index index.php;
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+    location ~* /storage/.*\.php$ { return 404; }
+    location ~ \.php$ {
+        resolver 127.0.0.11 valid=5s ipv6=off;
+        set $invoice_backend invoice-prod-app:9000;
+        fastcgi_pass $invoice_backend;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param HTTP_X_BUSINESS_CUTOVER "";
+        fastcgi_buffer_size 16k;
+        fastcgi_buffers 4 16k;
+    }
+}

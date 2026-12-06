@@ -1,44 +1,44 @@
 services:
   docuseal:
-    image: docuseal/docuseal:latest
+    image: docuseal/docuseal@sha256:a04d43bf6367d92f4e056c5fa289d315170f48cf48e1066979e0b12d4085188d
     container_name: docuseal
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: true
+    env_file: '${DOCUSEAL_APP_ENV_FILE:-./.env}'
     volumes:
-      - docuseal_data:/data/docuseal
-    # ports:
-    #   - "3000:3000"
+      - '${DOCUSEAL_APP_DATA:-./data/app}:/data/docuseal'
     depends_on:
       docuseal-postgres:
         condition: service_healthy
-    networks:
-      - homelab
-      - docuseal-internal
-
+    networks: [docuseal-internal]
   docuseal-postgres:
-    image: postgres:18
+    image: postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     container_name: docuseal-postgres
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: true
+    env_file: '${DOCUSEAL_DB_ENV_FILE:-./.env}'
     volumes:
-      - docuseal_postgres:/var/lib/postgresql/18/docker
+      - docuseal_postgres:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
-      interval: 10s
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
       timeout: 3s
-      retries: 3
-    networks:
-      - docuseal-internal
-
+      retries: 12
+    networks: [docuseal-internal]
+  docuseal-origin:
+    image: nginx@sha256:6a3df739b6312289e87d70947d900669c1b3087474ece5814b9c01bbf2e6dde3
+    restart: unless-stopped
+    ports:
+      - '${BUSINESS_ORIGIN_BIND:-127.0.0.1}:5444:443'
+    volumes:
+      - '${DOCUSEAL_ORIGIN_CONF:-./config/nginx}:/etc/nginx/conf.d:ro'
+      - '${DOCUSEAL_ORIGIN_TLS:-./config/tls}:/etc/nginx/tls:ro'
+    depends_on: [docuseal]
+    networks: [homelab, docuseal-internal]
 networks:
   homelab:
     external: true
   docuseal-internal:
-
+    internal: true
 volumes:
-  docuseal_data:
   docuseal_postgres:
+    external: true
+    name: '${DOCUSEAL_PG_VOLUME:-docuseal-production-v2_pgdata}'

@@ -1,8 +1,8 @@
 # After first start, edit config/www/nextcloud/config/config.php to add:
-#   'trusted_domains'  => ['localhost', 'nextcloud.reinier.casa'],
-#   'trusted_proxies'  => ['172.16.0.0/12'],
+#   'trusted_domains'  => ['localhost', 'nextcloud.example.invalid'],
+#   'trusted_proxies'  => ['<actual-proxy-address-or-narrow-subnet>'],
 #   'overwriteprotocol' => 'https',
-#   'overwrite.cli.url' => 'https://nextcloud.reinier.casa',
+#   'overwrite.cli.url' => 'https://nextcloud.example.invalid',
 services:
   nextcloud:
     image: lscr.io/linuxserver/nextcloud:latest

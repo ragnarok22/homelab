@@ -22,7 +22,7 @@ Home Assistant OS and Pi-hole with Unbound remain separate Proxmox guests, outsi
 | Immich, Nextcloud | Invoice Ninja (MySQL) | Hermes Agent (native) |
 | Jellyfin, Jellyseerr | DocuSeal (PostgreSQL) | Hermes UI (Docker) |
 | Radarr, Sonarr, Prowlarr, qBittorrent, Suwayomi | n8n (dedicated PostgreSQL), Excalidraw | |
-| Cloudflared, Nginx Proxy Manager, Diun | Cloudflared, Nginx Proxy Manager, Diun | |
+| Cloudflared, Nginx Proxy Manager, Diun | Private mTLS origins, Diun definition | |
 | Homarr, Dash, Scrutiny, ntfy, Uptime Kuma | | |
 | Watchtower, Duplicati | | |
 
@@ -45,12 +45,11 @@ Run only the file corresponding to the current host (do not combine the roots):
 docker compose -f compose.home.yaml config --quiet
 docker compose -f compose.home.yaml up -d
 
-# Business Docker LXC
+# Business recovery model (validate only against an existing live deployment)
 docker compose -f compose.business.yaml config --quiet
-docker compose -f compose.business.yaml up -d
 ```
 
-The Home and Business roots use the same project name, homelab, on different Docker engines. This preserves the conventional volume prefix; inspect the actual existing project name before migration. Keep existing relative bind mounts and the Home data disk at /home/Data. Do not run both roots on one engine.
+The Home and Business definitions must not run on the same engine. The Business root is a recovery model; the live workloads have separate project labels and externally provisioned data. Do not run the aggregate `up` against an existing Business host. Set the private runtime paths, hosts, roles and volume mappings, then follow [Business recovery](RECOVERY.md) in an isolated guest or approved maintenance window. Keep the existing Home data mount unchanged.
 
 Manage individual services through the deployment root to preserve project identity:
 
@@ -83,7 +82,7 @@ Keep the gateway and UI on loopback. Use an authenticated reverse proxy only if 
 
 ## Networking and monitoring
 
-Each Home/Business host has its own Cloudflared tunnel and Nginx Proxy Manager. Configure **distinct tunnel credentials and ingress routes** for each host; a Docker network is not shared across physical hosts. Proxy local service names via the local homelab network. Do not reuse the same tunnel token as an unintended replica for different origins.
+Home owns the only Cloudflared tunnel and Nginx Proxy Manager. Business accepts requests over private per-app mTLS origins from Home NPM; it does not need tunnel credentials or a frontend wildcard key. Database and application ports are private. See [origin configuration](ORIGINS.md).
 
 Home hosts ntfy and Uptime Kuma. Set Business diun/.env's DIUN_NOTIF_NTFY_ENDPOINT to the reachable HTTPS ntfy URL on Home and configure a token if required. Use separate backup/disk push monitor URLs per host. Home Kuma can monitor Business endpoints over HTTPS, but its local Docker socket cannot inspect remote containers. Keep Docker sockets private.
 
@@ -94,10 +93,10 @@ Scrutiny and Jellyfin require the existing Home device passthrough. Business doe
 | Deployment | App-level backup | Default destination |
 |---|---|---|
 | Home | scripts/backup-home.sh | /home/Data/backup_homelab |
-| Business | scripts/backup-business.sh | /var/backups/homelab |
+| Business | Per-application management-host systemd timers | Two encrypted Restic repositories |
 | Hermes | Proxmox VM backup | Configured Proxmox backup storage |
 
-Both scripts use the same implementation with explicit scopes, existing locking/timeouts, staging directories, retention and alerts. Home backs up Immich's database and Home configs. Business backs up n8n and DocuSeal PostgreSQL databases, Invoice Ninja MySQL, application volumes, and Business configs. Database volumes are restored from logical dumps, not live filesystem archives. Preserve local .env files separately in encrypted backups; the scripts do not explicitly archive them. Application archives can still contain sensitive data, so protect the backup directories and offsite storage.
+The Home script uses explicit scope, locking, timeouts, staging and retention. Business timer jobs capture n8n and DocuSeal PostgreSQL, Invoice Ninja MySQL, durable application state and protected configuration. Use logical dumps, not live database filesystem copies. Do not schedule the legacy `scripts/backup-business.sh` against the migrated runtime. See [recovery and backup acceptance](RECOVERY.md) for repository independence, retention and restore checks.
 
 Set BACKUP_ROOT to a suitable mounted backup destination where needed and ensure adequate space; keep staging on the same filesystem. Configure offsite copies for Business explicitly (Home Duplicati does not read Business storage). Schedule Proxmox backups for all guests, including Hermes, on independent storage; verify restoration and whether passed-through mounts are included.
 
@@ -106,13 +105,11 @@ Copy scripts/alerts.env.example to scripts/alerts.env on each host and configure
 ```cron
 # Home
 0 1 * * * /root/homelab/scripts/backup-home.sh >> /var/log/homelab-backup.log 2>&1
-# Business
-0 1 * * * /root/homelab/scripts/backup-business.sh >> /var/log/homelab-backup.log 2>&1
-# Both hosts
+# Optional Home disk check (do not duplicate an existing timer)
 */30 * * * * /root/homelab/scripts/check-disk.sh >> /var/log/homelab-disk.log 2>&1
 ```
 
-Replace the old backup.sh cron entry during migration. Do not run both scopes on one host. See [Migration guide](MIGRATION.md) before changing an existing deployment.
+Do not run overlapping backup or disk jobs. See [Migration guide](MIGRATION.md) before changing an existing deployment.
 
 ## Contributing
 

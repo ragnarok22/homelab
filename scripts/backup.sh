@@ -1,9 +1,10 @@
 #!/bin/bash
-# Shared backup implementation. Use backup-home.sh or backup-business.sh.
+# Shared backup implementation for scheduled jobs and the one-off migration.
 # Output: BACKUP_ROOT/YYYY-MM-DD_HHMMSS/
 # Keep database dumps and application state; database volumes are restored logically.
 
 set -euo pipefail
+umask 077
 
 case "${1:-}" in
   home)
@@ -11,11 +12,26 @@ case "${1:-}" in
     SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
     ;;
   business)
+    if [[ "${ALLOW_LEGACY_BUSINESS_BACKUP:-0}" != 1 ]]; then
+      echo "Legacy Business layout only. Use the application-scoped Restic timers for migrated Business services." >&2
+      exit 2
+    fi
     DEFAULT_BACKUP_ROOT=/var/backups/homelab
-    SERVICES="cloudflared nginx-manager diun excalidraw docuseal invoice-ninja n8n"
+    SERVICES="diun excalidraw docuseal invoice-ninja n8n"
+    N8N_POSTGRES_CONTAINER=n8n-postgres
+    ;;
+  migration)
+    if [[ "${BACKUP_ROOT:-}" != /* ]]; then
+      echo "Migration requires an explicit absolute BACKUP_ROOT on approved protected storage" >&2
+      exit 2
+    fi
+    BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-$BACKUP_ROOT/.staging}"
+    ALERTS_ENV="${ALERTS_ENV:-/dev/null}"
+    SERVICES="invoice-ninja"
+    N8N_POSTGRES_CONTAINER=postgres
     ;;
   *)
-    echo "Usage: $0 {home|business} (or use backup-home.sh / backup-business.sh)" >&2
+    echo "Usage: $0 {home|business|migration} (or use backup-home.sh / backup-business.sh)" >&2
     exit 2
     ;;
 esac
@@ -31,6 +47,9 @@ MAX_SECONDS="${BACKUP_MAX_SECONDS:-5400}"
 KILL_AFTER_SECONDS="${BACKUP_KILL_AFTER_SECONDS:-60}"
 PG_DUMP_LOCK_TIMEOUT="${PG_DUMP_LOCK_TIMEOUT:-5min}"
 ALERTS_ENV="${ALERTS_ENV:-${HOMELAB_DIR}/scripts/alerts.env}"
+if [ "$1" = migration ]; then
+  unset NTFY_URL NTFY_TOPIC KUMA_BACKUP_PUSH_URL
+fi
 
 DATE=$(date '+%Y-%m-%d_%H%M%S')
 DEST="${BACKUP_STAGING_ROOT}/${DATE}"
@@ -155,7 +174,9 @@ finish() {
 trap finish EXIT
 
 mkdir -p "$BACKUP_ROOT" "$BACKUP_STAGING_ROOT"
-find "$BACKUP_STAGING_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+if [ "$1" != migration ]; then
+  find "$BACKUP_STAGING_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+fi
 mkdir -p "$DEST"
 log "=== Starting backup: ${FINAL_DEST} ==="
 
@@ -165,7 +186,7 @@ dump_pg() {
   local outfile="${DEST}/databases/${container}__${db}.sql.gz"
   log "Dumping postgres: ${container}/${db}"
   local tmp="${outfile}.tmp"
-  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c 'pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' sh "$PG_DUMP_LOCK_TIMEOUT" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+  if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c 'exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$2"' sh "$PG_DUMP_LOCK_TIMEOUT" "$db" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
     mv "$tmp" "$outfile"
   else
     rm -f "$tmp"
@@ -178,13 +199,13 @@ mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   dump_pg "immich_postgres" "immich"
 else
-  dump_pg "n8n-postgres" "n8n"
+  dump_pg "$N8N_POSTGRES_CONTAINER" "n8n"
   dump_pg "docuseal-postgres" "docuseal"
 
 # --- MySQL dump (Invoice Ninja) ---
 log "Dumping mysql: invoice-ninja-db/ninja"
 tmp="${DEST}/databases/invoice-ninja-db__ninja.sql.gz.tmp"
-if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec invoice-ninja-db sh -c "mysqldump -uroot -p\"\$MYSQL_ROOT_PASSWORD\" --single-transaction --set-gtid-purged=OFF ninja" | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
+if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec invoice-ninja-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction --set-gtid-purged=OFF ninja' | run_limited "$COMMAND_TIMEOUT_SECONDS" gzip -1 > "$tmp" && [ -s "$tmp" ]; then
   mv "$tmp" "${DEST}/databases/invoice-ninja-db__ninja.sql.gz"
 else
   rm -f "$tmp"
@@ -199,7 +220,15 @@ mkdir -p "${DEST}/configs"
 for svc in $SERVICES; do
   svc_dir="${HOMELAB_DIR}/${svc}"
   [ -d "$svc_dir" ] || continue
-  for subdir in config data appdata letsencrypt; do
+  if [ "$1" = migration ]; then
+    subdirs=(nginx php)
+  else
+    subdirs=(config data appdata letsencrypt)
+    if [ "$svc" = invoice-ninja ]; then
+      subdirs+=(nginx php)
+    fi
+  fi
+  for subdir in "${subdirs[@]}"; do
     [ -d "${svc_dir}/${subdir}" ] || continue
     log "Archiving ${svc}/${subdir}"
     tmp="${DEST}/configs/${svc}_${subdir}.tar.gz.tmp"
@@ -236,7 +265,7 @@ archive_volume() {
   fi
 }
 
-if [ "$1" = business ]; then
+if [ "$1" != home ]; then
   archive_volume n8n /home/node/.n8n n8n_data
   archive_volume invoice-ninja-app /var/www/html/public invoice_ninja_public
   archive_volume invoice-ninja-app /var/www/html/storage invoice_ninja_storage
@@ -244,12 +273,22 @@ if [ "$1" = business ]; then
 fi
 
 # --- Cleanup old backups ---
-log "Pruning backups older than ${KEEP_DAYS} days"
-run_limited 300 find "$BACKUP_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+if [ "$1" != migration ]; then
+  log "Pruning backups older than ${KEEP_DAYS} days"
+  run_limited 300 find "$BACKUP_ROOT" -maxdepth 1 -type d -name "????-??-??_*" -mtime "+${KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null || true
+fi
 
 if [ "$ERRORS" -gt 0 ]; then
   log "=== Backup finished with ${ERRORS} error(s) ==="
   exit 1
-else
-  log "=== Backup complete ==="
 fi
+
+# Hash the complete artifact set before the EXIT trap publishes it.
+if ! run_limited "$ARCHIVE_TIMEOUT_SECONDS" bash -o pipefail -c '
+  cd "$1" && LC_ALL=C find databases configs volumes -type f -print0 |
+    LC_ALL=C sort -z | xargs -0 -r sha256sum > SHA256SUMS && sha256sum --check --status SHA256SUMS
+' bash "$DEST"; then
+  log "ERROR: failed to generate or verify backup checksums"
+  exit 1
+fi
+log "=== Backup complete ==="

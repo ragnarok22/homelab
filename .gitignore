@@ -33,3 +33,11 @@ custom/*.md
 **/appdata/
 **/letsencrypt/
 **/.env.docker
+**/*.private.env
+**/private/
+**/*.key
+**/*.pem
+**/*.p12
+**/*.dump
+**/*.sql.gz
+**/*.sqlite*

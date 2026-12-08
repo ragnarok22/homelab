@@ -59,9 +59,7 @@ services:
   brainbro-origin:
     <<: *origin
     environment:
-      NGINX_ENVSUBST_FILTER: '^(PROXY_SOURCE_IP|APP_UPSTREAM)  homelab:
-    external: true
-
+      NGINX_ENVSUBST_FILTER: '^(PROXY_SOURCE_IP|APP_UPSTREAM)$'
       PROXY_SOURCE_IP: '${PROXY_SOURCE_IP:-127.0.0.1}'
       APP_UPSTREAM: 'brainbro:8000'
     ports:

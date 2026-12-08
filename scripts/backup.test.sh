@@ -56,6 +56,12 @@ case "$*" in
     shift 2
     exec "$@"
     ;;
+  "exec brainbro-postgres "*)
+    if [ "${BRAINBRO_DUMP_FAIL:-0}" = 1 ]; then exit 1; fi
+    export POSTGRES_USER=fixture POSTGRES_DB=brain
+    shift 2
+    exec "$@"
+    ;;
   "exec invoice-ninja-db "*)
     printf '%s\n' 'create table ok(id int);'
     exit 0
@@ -225,6 +231,10 @@ if grep -q '^exec immich_postgres ' "$DOCKER_CALLS_FILE"; then
   echo "business backup must not access Immich"
   exit 1
 fi
+if grep -q '^exec brainbro-postgres ' "$DOCKER_CALLS_FILE"; then
+  echo "BrainBro backup must remain opt-in during rollout"
+  exit 1
+fi
 for container in n8n-postgres docuseal-postgres invoice-ninja-db; do
   grep -q "^exec $container " "$DOCKER_CALLS_FILE"
 done
@@ -277,4 +287,30 @@ test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_nginx.tar.gz" nginx/in-vhos
 test "$(tar -xzOf "$shared_dir/configs/invoice-ninja_php.tar.gz" php/php.ini)" = 'synthetic php config'
 test "$(stat -c %a "$shared_dir")" = 700
 (cd "$shared_dir" && sha256sum --check --status SHA256SUMS)
+# Opt-in BrainBro: verify the logical database and attachment archive, including
+# checksum coverage. A failed dump must prevent publication.
+for fail in 0 1; do
+  : > "$DOCKER_CALLS_FILE"
+  if BRAINBRO_BACKUP_ENABLED=1 \
+    BRAINBRO_DUMP_FAIL="$fail" \
+    BACKUP_ROOT="${tmp_dir}/brainbro-backups-$fail" \
+    BACKUP_LOCK_FILE="${tmp_dir}/brainbro.lock" \
+    HOMELAB_DIR="${tmp_dir}/homelab" \
+    ALERTS_ENV="${tmp_dir}/missing-alerts.env" \
+    "${SCRIPT_DIR}/backup-business.sh" > "${tmp_dir}/brainbro-output-$fail" 2>&1; then
+    test "$fail" = 0
+    marker="$(find "${tmp_dir}/brainbro-backups-$fail" -name .complete -type f)"
+    test -n "$marker"
+    dir="${marker%/*}"
+    test "$(gzip -dc "$dir/databases/brainbro-postgres__brainbro.sql.gz")" = "SELECT 'brain';"
+    test -f "$dir/volumes/brainbro_storage.tar.gz"
+    grep -Fq 'volumes/brainbro_storage.tar.gz' "$dir/SHA256SUMS"
+    grep -Fq 'databases/brainbro-postgres__brainbro.sql.gz' "$dir/SHA256SUMS"
+    (cd "$dir" && sha256sum --check --status SHA256SUMS)
+  else
+    test "$fail" = 1
+    grep -Fq 'ERROR: pg_dump failed for brainbro-postgres' "${tmp_dir}/brainbro-output-$fail"
+    test -z "$(find "${tmp_dir}/brainbro-backups-$fail" -name .complete -type f)"
+  fi
+done
 echo "backup timeout, lock, deployment scope and integrity tests passed"

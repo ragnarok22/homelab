@@ -1,0 +1,130 @@
+# Adapted from BrainBro v1.2.0's production Compose stack.
+# Use the Business deployment root; no host ports are published.
+x-brainbro-app: &brainbro-app
+  image: ghcr.io/thebrainbro/brainbro:${BRAINBRO_VERSION:-1.2.0}
+  restart: unless-stopped
+  environment:
+    ENVIRONMENT: production
+    SECRET_KEY: ${BRAINBRO_SECRET_KEY:?Set BRAINBRO_SECRET_KEY in brainbro/.env}
+    APP_HOSTNAMES: ${BRAINBRO_HOSTNAMES:?Set BRAINBRO_HOSTNAMES in brainbro/.env}
+    APP_HTTPS: "true"
+    APP_PROXY: "none"
+    TIME_ZONE: ${BRAINBRO_TIME_ZONE:-UTC}
+    POSTGRES_HOST: brainbro-postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: ${BRAINBRO_POSTGRES_DB:-brain}
+    POSTGRES_USER: ${BRAINBRO_POSTGRES_USER:-brain}
+    POSTGRES_PASSWORD: ${BRAINBRO_POSTGRES_PASSWORD:?Set BRAINBRO_POSTGRES_PASSWORD in brainbro/.env}
+    REDIS_URL: redis://brainbro-redis:6379/0
+    EMBEDDER_URL: http://brainbro-embedder:8000
+    BACKUP_RETENTION: ${BRAINBRO_BACKUP_RETENTION:-14}
+    UPLOAD_MAX_SIZE: ${BRAINBRO_UPLOAD_MAX_SIZE:-52428800}
+    STORAGE_QUOTA: ${BRAINBRO_STORAGE_QUOTA:-}
+    IMPORT_MAX_SIZE: ${BRAINBRO_IMPORT_MAX_SIZE:-104857600}
+    ADMIN_USERNAME: ${BRAINBRO_ADMIN_USERNAME:-}
+    ADMIN_PASSWORD: ${BRAINBRO_ADMIN_PASSWORD:-}
+    ADMIN_EMAIL: ${BRAINBRO_ADMIN_EMAIL:-}
+    SOURCE_CODE_URL: https://github.com/TheBrainBro/brainbro
+  volumes:
+    - brainbro_storage:/data/storage
+    - brainbro_backups:/data/backups
+    - brainbro_exports:/data/exports
+
+services:
+  brainbro-postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    container_name: brainbro-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${BRAINBRO_POSTGRES_DB:-brain}
+      POSTGRES_USER: ${BRAINBRO_POSTGRES_USER:-brain}
+      POSTGRES_PASSWORD: ${BRAINBRO_POSTGRES_PASSWORD:?Set BRAINBRO_POSTGRES_PASSWORD in brainbro/.env}
+    volumes:
+      - brainbro_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - brainbro-internal
+
+  brainbro-redis:
+    image: redis:8.12-alpine
+    container_name: brainbro-redis
+    restart: unless-stopped
+    volumes:
+      - brainbro_redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - brainbro-internal
+
+  brainbro-embedder:
+    image: ghcr.io/thebrainbro/brainbro-embedder:${BRAINBRO_VERSION:-1.2.0}
+    container_name: brainbro-embedder
+    restart: unless-stopped
+    networks:
+      - brainbro-internal
+
+  brainbro-migrate:
+    <<: *brainbro-app
+    container_name: brainbro-migrate
+    restart: "no"
+    command: [migrate]
+    depends_on:
+      brainbro-postgres:
+        condition: service_healthy
+    networks:
+      - brainbro-internal
+
+  brainbro:
+    <<: *brainbro-app
+    container_name: brainbro
+    command: [api]
+    depends_on:
+      brainbro-migrate:
+        condition: service_completed_successfully
+      brainbro-redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://localhost:8000/api/health/']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - homelab
+      - brainbro-internal
+
+  brainbro-worker:
+    <<: *brainbro-app
+    container_name: brainbro-worker
+    command: [worker]
+    depends_on:
+      brainbro-migrate:
+        condition: service_completed_successfully
+      brainbro-redis:
+        condition: service_healthy
+    networks:
+      - brainbro-internal
+      - brainbro-egress
+
+networks:
+  homelab:
+    external: true
+  brainbro-internal:
+    internal: true
+  # Outbound access for link previews and other worker tasks, without joining homelab.
+  brainbro-egress: {}
+
+volumes:
+  brainbro_postgres:
+  brainbro_redis:
+  brainbro_storage:
+  brainbro_backups:
+  brainbro_exports:

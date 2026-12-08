@@ -41,6 +41,10 @@ KEEP_DAYS="${KEEP_DAYS:-7}"
 IMMICH_POSTGRES_CONTAINER="${IMMICH_POSTGRES_CONTAINER:-immich_postgres}"
 N8N_POSTGRES_CONTAINER="${N8N_POSTGRES_CONTAINER:-n8n-postgres}"
 DOCUSEAL_POSTGRES_CONTAINER="${DOCUSEAL_POSTGRES_CONTAINER:-docuseal-postgres}"
+BRAINBRO_POSTGRES_CONTAINER="${BRAINBRO_POSTGRES_CONTAINER:-brainbro-postgres}"
+BRAINBRO_CONTAINER="${BRAINBRO_CONTAINER:-brainbro}"
+# Opt in after deployment so existing Business backup jobs keep working during rollout.
+BRAINBRO_BACKUP_ENABLED="${BRAINBRO_BACKUP_ENABLED:-0}"
 INVOICE_DB_CONTAINER="${INVOICE_DB_CONTAINER:-invoice-ninja-db}"
 N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
 DOCUSEAL_CONTAINER="${DOCUSEAL_CONTAINER:-docuseal}"
@@ -223,6 +227,9 @@ if [ "$1" = home ]; then
 else
   dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
   dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"
+  if [ "$BRAINBRO_BACKUP_ENABLED" = 1 ]; then
+    dump_pg "$BRAINBRO_POSTGRES_CONTAINER" "" "brainbro"
+  fi
 
 # --- MySQL dump (Invoice Ninja) ---
 log "Dumping mysql: ${INVOICE_DB_CONTAINER}/configured MYSQL_DATABASE"
@@ -306,6 +313,9 @@ if [ "$1" = business ]; then
   archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/public invoice_ninja_public
   archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/storage invoice_ninja_storage
   archive_volume "$DOCUSEAL_CONTAINER" /data/docuseal docuseal_data
+  if [ "$BRAINBRO_BACKUP_ENABLED" = 1 ]; then
+    archive_volume "$BRAINBRO_CONTAINER" /data/storage brainbro_storage
+  fi
 fi
 
 if [ "$ERRORS" -gt 0 ]; then

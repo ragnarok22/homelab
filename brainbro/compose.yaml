@@ -1,7 +1,7 @@
-# Adapted from BrainBro v1.2.0's production Compose stack.
+# Adapted from BrainBro v1.3.0's production Compose stack.
 # Use the Business deployment root; no host ports are published.
 x-brainbro-app: &brainbro-app
-  image: ghcr.io/thebrainbro/brainbro:${BRAINBRO_VERSION:-1.2.0}
+  image: ghcr.io/thebrainbro/brainbro:${BRAINBRO_VERSION:-1.3.0}
   restart: unless-stopped
   environment:
     ENVIRONMENT: production
@@ -17,6 +17,7 @@ x-brainbro-app: &brainbro-app
     POSTGRES_PASSWORD: ${BRAINBRO_POSTGRES_PASSWORD:?Set BRAINBRO_POSTGRES_PASSWORD in brainbro/.env}
     REDIS_URL: redis://brainbro-redis:6379/0
     EMBEDDER_URL: http://brainbro-embedder:8000
+    EXTRACTOR_URL: ${BRAINBRO_EXTRACTOR_URL:-}
     BACKUP_RETENTION: ${BRAINBRO_BACKUP_RETENTION:-14}
     UPLOAD_MAX_SIZE: ${BRAINBRO_UPLOAD_MAX_SIZE:-52428800}
     STORAGE_QUOTA: ${BRAINBRO_STORAGE_QUOTA:-}
@@ -65,7 +66,7 @@ services:
       - brainbro-internal
 
   brainbro-embedder:
-    image: ghcr.io/thebrainbro/brainbro-embedder:${BRAINBRO_VERSION:-1.2.0}
+    image: ghcr.io/thebrainbro/brainbro-embedder:${BRAINBRO_VERSION:-1.3.0}
     container_name: brainbro-embedder
     restart: unless-stopped
     networks:
@@ -113,6 +114,41 @@ services:
     networks:
       - brainbro-internal
       - brainbro-egress
+
+  brainbro-extractor:
+    image: ghcr.io/thebrainbro/brainbro-extractor:${BRAINBRO_VERSION:-1.3.0}
+    container_name: brainbro-extractor
+    profiles: [brainbro-file-indexing]
+    restart: unless-stopped
+    cpus: ${BRAINBRO_EXTRACTOR_CPUS:-1}
+    environment:
+      UPLOAD_MAX_SIZE: ${BRAINBRO_UPLOAD_MAX_SIZE:-52428800}
+      WHISPER_LANGUAGE: ${BRAINBRO_WHISPER_LANGUAGE:-auto}
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=2).close()']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - brainbro-internal
+
+  brainbro-indexer:
+    <<: *brainbro-app
+    container_name: brainbro-indexer
+    profiles: [brainbro-file-indexing]
+    command: [indexer]
+    volumes:
+      - brainbro_storage:/data/storage:ro
+    depends_on:
+      brainbro-migrate:
+        condition: service_completed_successfully
+      brainbro-redis:
+        condition: service_healthy
+      brainbro-extractor:
+        condition: service_healthy
+    networks:
+      - brainbro-internal
 
 networks:
   homelab:

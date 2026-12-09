@@ -46,6 +46,11 @@ jobs:
       - name: Validate private database topology
         run: docker compose -f compose.business.yaml config --format json | python3 scripts/check-business-compose.py
 
+      - name: Validate BrainBro default and opt-in file-indexing topology
+        run: |
+          docker compose --env-file brainbro/example.env -p brainbro -f brainbro/compose.yaml config --format json | python3 scripts/check-brainbro-compose.py default
+          BRAINBRO_EXTRACTOR_URL=http://brainbro-extractor:8000 docker compose --env-file brainbro/example.env --profile brainbro-file-indexing -p brainbro -f brainbro/compose.yaml config --format json | python3 scripts/check-brainbro-compose.py opt-in
+
       - name: Validate optional mTLS origins
         run: docker compose --env-file origins/example.env -f compose.mtls.yaml config --quiet
 

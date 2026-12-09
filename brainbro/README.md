@@ -8,7 +8,7 @@ the agent and Dashboard on loopback, so the Memory tab remains available.
 
 ## Deploy BrainBro (Business host)
 
-Based on [BrainBro v1.2.0](https://github.com/TheBrainBro/brainbro/blob/v1.2.0/docker-compose.production.yml).
+Based on [BrainBro v1.3.0](https://github.com/TheBrainBro/brainbro/blob/v1.3.0/docker-compose.production.yml).
 The embedder adds about 600 MB RAM beyond the API, worker, database and Redis.
 Check available RAM, disk and a verified backup destination first. Do not deploy
 an additional copy of the stack on Home or Hermes.
@@ -26,11 +26,37 @@ docker compose -f compose.business.yaml up -d brainbro brainbro-worker brainbro-
 docker compose -f compose.business.yaml ps -a brainbro brainbro-worker brainbro-migrate brainbro-postgres brainbro-redis brainbro-embedder
 ```
 
-The migration job should exit successfully, and the API and data services should
-be healthy. The API is reachable at `brainbro:8000` on the Business host's
-external `homelab` network only. No database, Redis, embedder or app port is
-published. For an existing Business deployment, create the new private env file
-before running commands against the updated root.
+The commands above are for a **fresh** deployment. For an existing deployment,
+do not change Compose project names, overwrite private settings or start the
+aggregate against a standalone stack. Render with the existing private adapter,
+compare the exact network membership and volume names with live Docker, keep
+PostgreSQL 17 and Redis on their current compatible image digests, and pin the
+reviewed app and embedder image digests in the private adapter. Rehearse the
+migration against a restored backup first. For a dedicated mTLS origin, keep the
+API and worker off the external `homelab` bridge in the adapter; connect only
+the authenticated origin to the app's internal network. The migration job must
+exit zero; no database, Redis, embedder or app port is published.
+
+### File-content indexing is off by default
+
+The internal-only `brainbro-extractor` and `brainbro-indexer` are behind the
+`brainbro-file-indexing` profile. Leave `BRAINBRO_EXTRACTOR_URL` empty and the
+profile inactive during the upgrade. This keeps indexing off even when upstream
+defaults its server switch to on. This does not disable semantic search over
+notes. The indexer uses the official `indexer` command and reads attachments
+through a read-only mount. The extractor mounts no app data, has no credentials,
+and its CPU allowance and Whisper language are explicit in `example.env`.
+
+To enable indexing later, first check sizing and keep the server's file-search
+switch off while reviewing the optional model. Set `BRAINBRO_EXTRACTOR_URL` to
+`http://brainbro-extractor:8000`, include the Compose profile, and update the
+API/worker plus the two optional services in the **same** deployment project.
+After both optional services are healthy or ready, turn on **Settings → Server →
+General → Search inside files** in an approved window. To disable again, turn
+the setting off, stop the optional services, set the URL back to empty and
+recreate the API and worker in the same project with the profile inactive.
+Do not remove existing indexed data or volumes. File extraction
+and speech recognition run locally; no extra public listener is needed.
 
 ## Private HTTPS ingress
 
@@ -75,10 +101,16 @@ private authenticated reverse proxy following the upstream guide. Do not
 publish Gateway, Dashboard or UI ports directly. A shared UI instance exposes
 all profiles connected to it to its authorized users.
 
-For each Hermes profile to integrate, create a dedicated BrainBro collection
-and personal token with read, capture and edit permissions, not publishing.
-Use separate BrainBro accounts and tokens for mutually untrusted profiles:
-the adapter's collection filtering is not an authorization boundary.
+Use the official BrainBro v1.3.0 MCP contract and a new isolated Hermes test
+profile first. Create a private leaf collection (no subcollections or notes
+shared into other collections), and give the profile a dedicated BrainBro account
+and a token restricted by the server to that collection. Personal tokens have
+all capabilities that the server permits within their reach, including delete;
+`recall-only` is a client policy, not a credential permission boundary. Do not
+reuse an account-wide token, share credentials across profiles or hand an agent
+the operator's BrainBro account. Note that v1.3.0's migration adds `delete` to
+pre-existing personal tokens: inventory those before upgrading and review the
+permission change before migrating a server that already has personal tokens.
 
 As the Hermes service user, set `PROFILE_HOME` to that profile's actual Hermes
 home (default profile: `$HOME/.hermes`; standard named profile:
@@ -88,7 +120,7 @@ For a fresh plugin installation:
 ```sh
 mkdir -p "$PROFILE_HOME/plugins"
 git clone https://github.com/ragnarok22/hermes-brainbro.git "$PROFILE_HOME/plugins/brainbro"
-git -C "$PROFILE_HOME/plugins/brainbro" checkout --detach adb240a2368e8c3ef048fe141eb924a3c5b4ab08
+git -C "$PROFILE_HOME/plugins/brainbro" checkout --detach 886a2285e50d7dbd1b99a38241380328e43a7fcb
 ```
 
 Add these values to the profile's existing private `.env` (mode 0600; do not
@@ -98,8 +130,10 @@ replace unrelated settings):
 BRAINBRO_MCP_URL=https://brainbro.example.com/api/mcp
 BRAINBRO_API_TOKEN=replace-with-a-profile-specific-token
 BRAINBRO_COLLECTION_ID=replace-with-the-collection-uuid
+BRAINBRO_MODE=recall-only
 BRAINBRO_TIMEOUT=3
 BRAINBRO_RECALL_LIMIT=5
+BRAINBRO_MIN_SCORE=0.5
 ```
 
 Merge into the profile's existing `config.yaml`:
@@ -109,13 +143,23 @@ memory:
   provider: brainbro
 ```
 
-Use a compatible Hermes version supporting external memory providers and
-profile-scoped settings. Approve the reviewed plugin if Hermes requires it.
-Restart the corresponding gateway or start a new session during a maintenance
-window. First use a disposable collection: test remember/recall/edit/archive,
-profile isolation and continued native memory when BrainBro is unavailable.
-Only then enable other profiles. The adapter does not mirror full conversations
-or replay failed writes; native Hermes memory remains authoritative.
+Enable the `brainbro` plugin in the test profile only and start a fresh test
+session. The pinned revision supports Hermes 0.23.6 and 1.0.0 per its contract CI;
+validate against the actually installed runtime. Use `brainbro_status` to
+verify authentication, collection scope and sync state, then `brainbro_search`
+and automatic recall in a fresh session. Switch only the test profile to
+`read-write` for create/edit/archive, native memory mirroring, outage replay,
+deduplication and restart persistence. Check collection isolation through the
+server, not just through the plugin's local filtering. Native Hermes memory
+continues working on a remote outage; the profile's durable queue must be
+preserved and inspected instead of deleted on a blocked entry. No full turns
+are mirrored. Return the test profile to `recall-only` after acceptance.
+
+On Hermes Desktop, use the matching pinned Desktop half on the client and the
+same revision on the backend. Verify selection of the test profile, scoped
+search, connection and queue panels, redacted settings, and confirmation
+before retry. A successful backend contract check does not prove rendering or
+interactions on a remote macOS client.
 
 ## Backups, restore and rollback
 
@@ -134,12 +178,14 @@ worker during the coordinated backup (leave PostgreSQL available) and prevent
 other writers. Rehearse restore on an isolated copy with PostgreSQL 17/pgvector,
 restore the SQL dump and uploaded files with compatible ownership, reuse the
 original secret key, and validate login, notes, attachments and MCP before
-cutover. See [upstream backups](https://github.com/TheBrainBro/brainbro/blob/v1.2.0/docs/backups.md).
+cutover. Include Redis recovery state if queued work must survive a rollback.
+See [upstream backups](https://github.com/TheBrainBro/brainbro/blob/v1.3.0/docs/backups.md).
 
 To roll back only the Hermes integration, restore the previous memory provider
-and profile settings, then restart the gateway; do not delete native memory or
-BrainBro notes. For BrainBro, stop the dedicated origin and its six services
-using their respective Compose roots, keeping every volume intact. Do not run
-`down -v` against the Business stack. For an application downgrade across a
-migration, restore a verified compatible database and storage snapshot instead
-of pointing old images at a migrated database. Reconcile any intervening writes.
+and profile settings, then start a fresh session as appropriate; do not delete
+native memory, pending queue records or BrainBro notes. For BrainBro, keep the
+API fenced and stop the API, worker and (if enabled) indexer. Never run `down -v`. For a
+downgrade, start the original reviewed image digests and config against a
+verified compatible restoration on separate data volumes or storage. Leave the
+migrated volumes intact, validate the restored stack, and reconcile intervening
+writes before reopening ingress. Do not start old images against the migrated database.

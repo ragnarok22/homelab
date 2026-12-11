@@ -1,6 +1,6 @@
 services:
   dash:
-    image: mauricenino/dashdot:latest
+    image: mauricenino/dashdot:6.3.4
     container_name: dash
     restart: unless-stopped
     environment:

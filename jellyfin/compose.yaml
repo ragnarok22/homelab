@@ -1,6 +1,6 @@
 services:
   jellyfin:
-    image: jellyfin/jellyfin
+    image: jellyfin/jellyfin:12.4.20261026-211555
     container_name: jellyfin
     restart: unless-stopped
     user: 1000:1000

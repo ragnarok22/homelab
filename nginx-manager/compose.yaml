@@ -1,6 +1,6 @@
 services:
   app:
-    image: 'jc21/nginx-proxy-manager:latest'
+    image: 'jc21/nginx-proxy-manager:2.17.1'
     container_name: nginxmanager
     restart: unless-stopped
     ports:

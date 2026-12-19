@@ -71,6 +71,10 @@ Deploy BrainBro on the Business Docker host, and keep Hermes Agent and Hermes UI
 
 ## Backups and updates
 
+Home runs Watchtower on the local Docker host. It checks running containers every 24 hours and updates only those with `com.centurylinklabs.watchtower.enable: "true"` under `labels:`. It follows the configured image tag. Major tags such as `jellyfin/jellyfin:12` stay within that release line; `latest` can cross major versions. Updates recreate containers and may briefly interrupt service. Watchtower keeps old images and anonymous volumes, so monitor disk usage.
+
+Apply Watchtower first, then recreate the selected services through their existing Compose projects to activate the labels. Preserve local exclusions in an override. Set the label to `"false"` to opt out. Databases, Immich, Scrutiny, Suwayomi, Duplicati and Watchtower itself stay on manual updates. Standalone pgAdmin opts in on a host running Watchtower. Business and Hermes do not start Watchtower.
+
 Set `BACKUP_ROOT` to a private backup destination and use `scripts/backup-home.sh` or `scripts/backup-business.sh` for the corresponding default container layout. The scripts create database dumps, application archives and checksums. Keep credentials, encryption keys and Compose overrides in a protected backup as well. Use encrypted independent storage and periodically test restores. Configure alerts with `scripts/alerts.env.example`.
 
 To include an additional logical PostgreSQL database in a Home backup, set `HOME_EXTRA_POSTGRES_CONTAINER`, `HOME_EXTRA_POSTGRES_DATABASE` and optionally `HOME_EXTRA_POSTGRES_LABEL` (defaults to the database name). Set `HOME_BACKUP_EXTRA_SERVICES` to include extra service directories. Existing `NEXTCLOUD_POSTGRES_CONTAINER` and `NEXTCLOUD_DATABASE` settings remain supported for previously deployed installations. Leave `PRUNE_BACKUPS=0` until expiry is approved.

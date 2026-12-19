@@ -1,7 +1,9 @@
 services:
   cloudflared:
-    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    image: cloudflare/cloudflared:latest
     container_name: cloudflared
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     command: tunnel run
     env_file:

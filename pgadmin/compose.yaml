@@ -1,7 +1,9 @@
 services:
   pgadmin:
-    image: dpage/pgadmin4:9.20.0@sha256:be5b963a2c81bef2aef121e88d0258842b9594f096d83eb95ab6b11f071e1077
+    image: dpage/pgadmin4:9
     container_name: pgadmin
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: always
     env_file:
       - path: .env
@@ -23,7 +25,7 @@ services:
     #   - 8888:80
 
   postgres:
-    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    image: postgres:17
     container_name: postgres
     restart: always
     # set shared memory limit when using docker compose

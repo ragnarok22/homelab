@@ -1,7 +1,9 @@
 services:
   jellyseerr:
-    image: ghcr.io/seerr-team/seerr:v3.5.2@sha256:aadee014b40e28cf9aa4928bc9d1183a6eb08f8c44d543cddc9efdcb16549be2
+    image: ghcr.io/seerr-team/seerr:v3
     container_name: jellyseerr
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     environment:
       - LOG_LEVEL=warning
       - TZ=America/Paramaribo  # TODO: change it

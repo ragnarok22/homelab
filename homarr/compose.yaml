@@ -1,7 +1,9 @@
 services:
   homarr:
-    image: ghcr.io/homarr-labs/homarr:latest
+    image: ghcr.io/homarr-labs/homarr:v2
     container_name: homarr
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     volumes:
       - ./appdata:/appdata

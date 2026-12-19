@@ -1,7 +1,9 @@
 services:
   jellyfin:
-    image: jellyfin/jellyfin
+    image: jellyfin/jellyfin:12
     container_name: jellyfin
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     user: 1000:1000
     group_add:

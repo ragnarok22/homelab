@@ -2,6 +2,8 @@ services:
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     env_file:
       - path: .env
         required: true

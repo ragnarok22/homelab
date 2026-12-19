@@ -2,6 +2,8 @@ services:
   radarr:
     image: lscr.io/linuxserver/radarr:latest
     container_name: radarr
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     env_file:
       - path: .env
         required: true

@@ -1,7 +1,9 @@
 services:
   pgadmin:
-    image: dpage/pgadmin4:latest
+    image: dpage/pgadmin4:9
     container_name: pgadmin
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: always
     env_file:
       - path: .env

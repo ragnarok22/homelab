@@ -1,7 +1,9 @@
 services:
   dash:
-    image: mauricenino/dashdot:latest
+    image: mauricenino/dashdot:6
     container_name: dash
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     environment:
       - DASHDOT_PAGE_TITLE=Dash | HomeLab

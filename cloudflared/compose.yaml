@@ -2,6 +2,8 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: cloudflared
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     command: tunnel run
     env_file:

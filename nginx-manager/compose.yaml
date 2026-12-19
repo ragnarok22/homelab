@@ -1,7 +1,9 @@
 services:
   app:
-    image: 'jc21/nginx-proxy-manager:latest'
+    image: 'jc21/nginx-proxy-manager:2'
     container_name: nginxmanager
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     restart: unless-stopped
     ports:
       - 80:80

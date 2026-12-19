@@ -1,7 +1,9 @@
 services:
   ntfy:
-    image: binwiederhier/ntfy:latest
+    image: binwiederhier/ntfy:v2
     container_name: ntfy
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     command:
       - serve
     restart: unless-stopped

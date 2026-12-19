@@ -2,6 +2,8 @@ services:
   sonarr:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
     env_file:
       - path: .env
         required: true

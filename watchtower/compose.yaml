@@ -1,11 +1,12 @@
 services:
   watchtower:
-    image: nickfedor/watchtower
+    image: nickfedor/watchtower:1
     container_name: watchtower
     restart: unless-stopped
     environment:
-      - WATCHTOWER_CLEANUP=true  # Removes old images after updating.
-      - WATCHTOWER_REMOVE_VOLUMES=true  # Removes anonymous volumes after updating.
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "false"
+      WATCHTOWER_REMOVE_VOLUMES: "false"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /etc/localtime:/etc/localtime:ro

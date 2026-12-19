@@ -69,7 +69,7 @@
 - Media management: Jellyfin, Radarr, Sonarr, Prowlarr, qBittorrent
 - Monitoring: Homarr, Dash, Uptime Kuma, Diun, Scrutiny
 - Home automation: Home Assistant
-- Productivity: n8n, Excalidraw
+- Productivity: n8n, Excalidraw, BrainBro (Business); Hermes UI (Hermes VM)
 - Optional standalone deployment: pgAdmin
 
 ## Important Files

@@ -1,6 +1,6 @@
 services:
   duplicati:
-    image: lscr.io/linuxserver/duplicati:v2.4.1.2_stable_2026-11-30-ls322
+    image: lscr.io/linuxserver/duplicati:v2.4.1.2_stable_2026-11-30-ls324@sha256:ad0dc81adb25dffd4d48151d0c23dea78ceaa35356c272b681bdd94ac4ec4900
     container_name: duplicati
     restart: unless-stopped
     env_file:

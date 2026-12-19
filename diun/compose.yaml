@@ -1,6 +1,6 @@
 services:
   diun:
-    image: crazymax/diun:4.34.0
+    image: crazymax/diun:4.34.0@sha256:f350e8e7cc0e3b33d500e2fc462ac9273d8954327f32e2501b34b6bef5a0de3e
     container_name: diun
     command: serve
     restart: unless-stopped

@@ -1,6 +1,6 @@
 services:
   watchtower:
-    image: nickfedor/watchtower:1.24.3
+    image: nickfedor/watchtower
     container_name: watchtower
     restart: unless-stopped
     environment:

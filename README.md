@@ -7,8 +7,8 @@ Reusable Docker Compose configurations for self-hosted services. Run individual 
 
 | Deployment | Services |
 | --- | --- |
-| Home (`compose.home.yaml`) | Nginx Proxy Manager, Cloudflared, Immich, Nextcloud, Jellyfin, Jellyseerr, *arr apps, qBittorrent, Suwayomi, monitoring and backups |
-| Business (`compose.business.yaml`) | Excalidraw, DocuSeal, Invoice Ninja, n8n, Diun |
+| Home (`compose.home.yaml`) | Nginx Proxy Manager, Cloudflared, Immich, Jellyfin, Jellyseerr, *arr apps, qBittorrent, Suwayomi, monitoring and backups |
+| Business (`compose.business.yaml`) | Excalidraw, DocuSeal, Invoice Ninja, n8n, Diun, BrainBro |
 | Hermes (`compose.hermes.yaml`) | Hermes UI for a separately installed Hermes Agent |
 
 ## Getting started
@@ -43,6 +43,7 @@ On the same Docker host, point your reverse proxy at the service name on the `ho
 | DocuSeal | `docuseal:3000` |
 | Invoice Ninja | `invoice-ninja-nginx:80` |
 | n8n | `n8n:5678` |
+| BrainBro | `brainbro:8000` |
 
 Terminate public HTTPS at your reverse proxy. Database ports are not published. Configure the application URLs and trusted proxy settings in each service's local environment. For a fresh n8n installation, PostgreSQL creates a separate application role using the init script; existing databases must already contain the configured role.
 
@@ -64,11 +65,15 @@ Configure the reverse proxy with the origin's HTTPS address, client certificate/
 
 Install [Hermes Agent](https://hermes-agent.nousresearch.com/docs/getting-started/quickstart) and enable its local API. Follow the [Hermes UI installation guide](https://github.com/ragnarok22/hermes-ui/blob/main/INSTALLATION.md), configure `hermes-ui/.env` and run `docker compose -f compose.hermes.yaml up -d`. The UI and agent API should remain on loopback or behind an authenticated proxy.
 
+## BrainBro and Hermes memory
+
+Deploy BrainBro on the Business Docker host, and keep Hermes Agent and Hermes UI on the separate Hermes VM. Follow the [BrainBro deployment and Hermes memory-provider guide](brainbro/README.md) for private HTTPS ingress, profile isolation, and backup/restore. Create `brainbro/.env` before using the updated Business deployment root. Enable `BRAINBRO_BACKUP_ENABLED=1` for the Business backup job after BrainBro is deployed.
+
 ## Backups and updates
 
 Set `BACKUP_ROOT` to a private backup destination and use `scripts/backup-home.sh` or `scripts/backup-business.sh` for the corresponding default container layout. The scripts create database dumps, application archives and checksums. Keep credentials, encryption keys and Compose overrides in a protected backup as well. Use encrypted independent storage and periodically test restores. Configure alerts with `scripts/alerts.env.example`.
 
-For a Home deployment with Nextcloud on PostgreSQL, set `NEXTCLOUD_POSTGRES_CONTAINER` to that running container and, if needed, `NEXTCLOUD_DATABASE` (default `nextcloud`). The job dumps only that logical database, not the entire server, and keeps the `__nextcloud.sql.gz` archive suffix even with a nondefault database name. Set `HOME_BACKUP_EXTRA_SERVICES` to a space-separated list of additional service directories only if they belong in the Home config archive. Leave `PRUNE_BACKUPS=0` until expiry is approved.
+To include an additional logical PostgreSQL database in a Home backup, set `HOME_EXTRA_POSTGRES_CONTAINER`, `HOME_EXTRA_POSTGRES_DATABASE` and optionally `HOME_EXTRA_POSTGRES_LABEL` (defaults to the database name). Set `HOME_BACKUP_EXTRA_SERVICES` to include extra service directories. Existing `NEXTCLOUD_POSTGRES_CONTAINER` and `NEXTCLOUD_DATABASE` settings remain supported for previously deployed installations. Leave `PRUNE_BACKUPS=0` until expiry is approved.
 
 Before moving or upgrading an existing installation, record its actual project and mounts, take verified backups, and restore with compatible database versions. Stop source writers before the final copy and do not run duplicate workers or workflows. Keep the original data until the destination is verified; reconcile any new writes before rolling back. Never delete volumes to resolve a deployment conflict.
 

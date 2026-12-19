@@ -8,7 +8,11 @@ umask 077
 
 case "${1:-}" in
   home)
-    SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr nextcloud qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    SERVICES="cloudflared nginx-manager dash scrutiny ntfy uptime-kuma diun homarr immich jellyfin jellyseerr qbittorrents prowlarr radarr sonarr suwayomi watchtower duplicati"
+    # Keep existing opt-in backups working for previously installed services.
+    if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
+      SERVICES+=" nextcloud"
+    fi
     if [ -n "${HOME_BACKUP_EXTRA_SERVICES:-}" ]; then
       read -r -a extra_services <<< "$HOME_BACKUP_EXTRA_SERVICES"
       for service in "${extra_services[@]}"; do
@@ -16,7 +20,10 @@ case "${1:-}" in
           echo "Invalid HOME_BACKUP_EXTRA_SERVICES entry" >&2
           exit 2
         fi
-        SERVICES+=" $service"
+        case " $SERVICES " in
+          *" $service "*) ;;
+          *) SERVICES+=" $service" ;;
+        esac
       done
     fi
     ;;
@@ -41,6 +48,10 @@ KEEP_DAYS="${KEEP_DAYS:-7}"
 IMMICH_POSTGRES_CONTAINER="${IMMICH_POSTGRES_CONTAINER:-immich_postgres}"
 N8N_POSTGRES_CONTAINER="${N8N_POSTGRES_CONTAINER:-n8n-postgres}"
 DOCUSEAL_POSTGRES_CONTAINER="${DOCUSEAL_POSTGRES_CONTAINER:-docuseal-postgres}"
+BRAINBRO_POSTGRES_CONTAINER="${BRAINBRO_POSTGRES_CONTAINER:-brainbro-postgres}"
+BRAINBRO_CONTAINER="${BRAINBRO_CONTAINER:-brainbro}"
+# Opt in after deployment so existing Business backup jobs keep working during rollout.
+BRAINBRO_BACKUP_ENABLED="${BRAINBRO_BACKUP_ENABLED:-0}"
 INVOICE_DB_CONTAINER="${INVOICE_DB_CONTAINER:-invoice-ninja-db}"
 N8N_CONTAINER="${N8N_CONTAINER:-n8n}"
 DOCUSEAL_CONTAINER="${DOCUSEAL_CONTAINER:-docuseal}"
@@ -199,8 +210,13 @@ dump_pg() {
   local container="$1" db="$2"
   local archive_label="${3:-$db}"
   local outfile="${DEST}/databases/${container}__${archive_label}.sql.gz"
-  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   local tmp="${outfile}.tmp"
+  # Never let another database dump replace an archive from this backup.
+  if [[ -e "$outfile" || -L "$outfile" || -e "$tmp" || -L "$tmp" ]]; then
+    log "ERROR: duplicate PostgreSQL archive destination: ${outfile##*/}"
+    return 1
+  fi
+  log "Dumping postgres: ${container}/${db:-configured POSTGRES_DB}"
   if run_limited "$COMMAND_TIMEOUT_SECONDS" docker exec "$container" sh -c '
       database=${2:-${POSTGRES_DB:?POSTGRES_DB must be set}}
       exec pg_dump --lock-wait-timeout="$1" -U "$POSTGRES_USER" --dbname="$database"
@@ -217,12 +233,24 @@ mkdir -p "${DEST}/databases"
 if [ "$1" = home ]; then
   # Select the database in the container without changing the archive name.
   dump_pg "$IMMICH_POSTGRES_CONTAINER" "" "immich"
+  if [ -n "${HOME_EXTRA_POSTGRES_CONTAINER:-}" ]; then
+    extra_db="${HOME_EXTRA_POSTGRES_DATABASE:?Set HOME_EXTRA_POSTGRES_DATABASE}"
+    extra_label="${HOME_EXTRA_POSTGRES_LABEL:-$extra_db}"
+    if [[ ! "$extra_label" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
+      log "ERROR: invalid HOME_EXTRA_POSTGRES_LABEL"
+      exit 2
+    fi
+    dump_pg "$HOME_EXTRA_POSTGRES_CONTAINER" "$extra_db" "$extra_label"
+  fi
   if [ -n "${NEXTCLOUD_POSTGRES_CONTAINER:-}" ]; then
     dump_pg "$NEXTCLOUD_POSTGRES_CONTAINER" "${NEXTCLOUD_DATABASE:-nextcloud}" "nextcloud"
   fi
 else
   dump_pg "$N8N_POSTGRES_CONTAINER" "${N8N_DATABASE:-n8n}" "n8n"
   dump_pg "$DOCUSEAL_POSTGRES_CONTAINER" "" "docuseal"
+  if [ "$BRAINBRO_BACKUP_ENABLED" = 1 ]; then
+    dump_pg "$BRAINBRO_POSTGRES_CONTAINER" "" "brainbro"
+  fi
 
 # --- MySQL dump (Invoice Ninja) ---
 log "Dumping mysql: ${INVOICE_DB_CONTAINER}/configured MYSQL_DATABASE"
@@ -306,6 +334,9 @@ if [ "$1" = business ]; then
   archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/public invoice_ninja_public
   archive_volume "$INVOICE_APP_CONTAINER" /var/www/html/storage invoice_ninja_storage
   archive_volume "$DOCUSEAL_CONTAINER" /data/docuseal docuseal_data
+  if [ "$BRAINBRO_BACKUP_ENABLED" = 1 ]; then
+    archive_volume "$BRAINBRO_CONTAINER" /data/storage brainbro_storage
+  fi
 fi
 
 if [ "$ERRORS" -gt 0 ]; then

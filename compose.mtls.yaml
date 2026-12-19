@@ -56,6 +56,18 @@ services:
       - ./origins/http.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./origins/private/n8n:/etc/nginx/tls:ro
 
+  brainbro-origin:
+    <<: *origin
+    environment:
+      NGINX_ENVSUBST_FILTER: '^(PROXY_SOURCE_IP|APP_UPSTREAM)$'
+      PROXY_SOURCE_IP: '${PROXY_SOURCE_IP:-127.0.0.1}'
+      APP_UPSTREAM: 'brainbro:8000'
+    ports:
+      - '${ORIGIN_BIND_IP:-127.0.0.1}:${BRAINBRO_ORIGIN_PORT:-5447}:443'
+    volumes:
+      - ./origins/http.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./origins/private/brainbro:/etc/nginx/tls:ro
+
 networks:
   homelab:
     external: true

@@ -69,8 +69,8 @@
 - Media management: Jellyfin, Radarr, Sonarr, Prowlarr, qBittorrent
 - Monitoring: Homarr, Dash, Uptime Kuma, Diun, Scrutiny
 - Home automation: Home Assistant
-- Productivity: n8n, Excalidraw
-- Retired from deployment: Postiz, pgAdmin
+- Productivity: n8n, Excalidraw, BrainBro (Business); Hermes UI (Hermes VM)
+- Optional standalone deployment: pgAdmin
 
 ## Important Files
 - `compose.home.yaml`, `compose.business.yaml`, `compose.hermes.yaml`: independent deployment roots

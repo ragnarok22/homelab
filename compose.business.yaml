@@ -7,3 +7,4 @@ include:
   - docuseal/compose.yaml
   - invoice-ninja/compose.yaml
   - n8n/compose.yaml
+  - brainbro/compose.yaml

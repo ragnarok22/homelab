@@ -8,7 +8,7 @@ the agent and Dashboard on loopback, so the Memory tab remains available.
 
 ## Deploy BrainBro (Business host)
 
-Based on [BrainBro v1.3.0](https://github.com/TheBrainBro/brainbro/blob/v1.3.0/docker-compose.production.yml).
+Based on [BrainBro v1.4.0](https://github.com/TheBrainBro/brainbro/blob/v1.4.0/docker-compose.production.yml).
 The embedder adds about 600 MB RAM beyond the API, worker, database and Redis.
 Check available RAM, disk and a verified backup destination first. Do not deploy
 an additional copy of the stack on Home or Hermes.
@@ -36,6 +36,12 @@ migration against a restored backup first. For a dedicated mTLS origin, keep the
 API and worker off the external `homelab` bridge in the adapter; connect only
 the authenticated origin to the app's internal network. The migration job must
 exit zero; no database, Redis, embedder or app port is published.
+
+When upgrading from 1.3.0, update `BRAINBRO_VERSION=1.4.0` in the existing
+environment file and refresh any private image pins. BrainBro applies four
+database migrations. Its new GitHub release check is off by default here.
+Set `BRAINBRO_UPDATE_CHECK=true` only if the worker can reach GitHub and you
+want twice-daily checks. This setting does not install updates.
 
 ### File-content indexing is off by default
 
@@ -101,8 +107,10 @@ private authenticated reverse proxy following the upstream guide. Do not
 publish Gateway, Dashboard or UI ports directly. A shared UI instance exposes
 all profiles connected to it to its authorized users.
 
-Use the official BrainBro v1.3.0 MCP contract and a new isolated Hermes test
-profile first. Create a private leaf collection (no subcollections or notes
+BrainBro 1.4.0 replaces the MCP tool `import_image` with `import_file`.
+Update saved prompts or scripts that call the old tool by name.
+
+Use a new isolated Hermes test profile first. Create a private leaf collection (no subcollections or notes
 shared into other collections), and give the profile a dedicated BrainBro account
 and a token restricted by the server to that collection. Personal tokens have
 all capabilities that the server permits within their reach, including delete;
@@ -179,7 +187,7 @@ other writers. Rehearse restore on an isolated copy with PostgreSQL 17/pgvector,
 restore the SQL dump and uploaded files with compatible ownership, reuse the
 original secret key, and validate login, notes, attachments and MCP before
 cutover. Include Redis recovery state if queued work must survive a rollback.
-See [upstream backups](https://github.com/TheBrainBro/brainbro/blob/v1.3.0/docs/backups.md).
+See [upstream backups](https://github.com/TheBrainBro/brainbro/blob/v1.4.0/docs/backups.md).
 
 To roll back only the Hermes integration, restore the previous memory provider
 and profile settings, then start a fresh session as appropriate; do not delete
